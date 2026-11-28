@@ -81,7 +81,7 @@ try {
 
 const argv = process.argv.slice(2);
 const provider = argv[0] && !argv[0].startsWith('-') ? argv.shift() : '';
-const { serveLocal, takeLocalModel, localInvocation } = await import('../shared/local-serve.mjs');
+const { serveLocal, takeLocalModel, localInvocation, localNotice } = await import('../shared/local-serve.mjs');
 // `-l <model>` / `--local-model <model>`: a local provider's model; a bare `-l` lists them.
 const localFlag = takeLocalModel(argv);
 const extraArgs = argv;
@@ -106,7 +106,7 @@ console.log(provider ? `[codex] Using provider: ${provider}` : '[codex] Using de
 
 // A local provider's server starts on demand; codex compacts against the running server's context.
 if (serve) {
-  if (local.model) console.log(`[codex] Local model: ${local.model}${local.match === 'exact' ? '' : ` (${local.match})`}`);
+  for (const line of localNotice(local, 'codla')) console.log(`[codex] ${line}`);
   const served = await serveLocal(serve, { model: local.model });
   if (served.error) { console.error(`[codex] ${served.error}`); process.exit(1); }
   if (served.contextWindow) args.unshift('--config', `model_context_window=${served.contextWindow}`);

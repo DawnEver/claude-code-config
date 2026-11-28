@@ -21,7 +21,7 @@ const sync = syncBeforeLaunch({ stampFile: join(homedir(), '.claude', '.harness-
 if (sync.notice) console.error(sync.notice);
 process.env.CC_CONFIG_STARTUP_SYNCED = '1';
 const [{ buildClaudeInvocation }, { prepareSpawn }, { applyGlobalDefaults }, { accountFile, configDir },
-  { channelServerPath, ensureChannelServer }, { readBridgeConfig }, { ENV_SETTINGS_PATH }, { sessionSpawn }, { serveLocal, takeLocalModel, localInvocation }] = await Promise.all([
+  { channelServerPath, ensureChannelServer }, { readBridgeConfig }, { ENV_SETTINGS_PATH }, { sessionSpawn }, { serveLocal, takeLocalModel, localInvocation, localNotice }] = await Promise.all([
   import('./cc-launcher.mjs'),
   import('./win-spawn.mjs'),
   import('../shared/claude-defaults.mjs'),
@@ -78,7 +78,7 @@ if (notice) console.log(notice);
 
 // A local provider's server is started on demand by ai-lab (its serve.toml); its refusal names the remedy.
 if (serve) {
-  if (local.model) console.log(`[cc] Local model: ${local.model}${local.match === 'exact' ? '' : ` (${local.match})`}`);
+  for (const line of localNotice(local, 'ccla')) console.log(`[cc] ${line}`);
   const served = await serveLocal(serve, { model: local.model });
   if (served.error) { console.error(`[cc] ${served.error}`); process.exit(1); }
 }

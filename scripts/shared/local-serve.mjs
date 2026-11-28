@@ -100,3 +100,17 @@ export function localInvocation(flag, invoke, { list } = {}) {
   if (choice.error || choice.listing !== undefined) return choice;
   return { invocation: choice.model ? invoke(choice.model) : invocation, model: choice.model, match: choice.match };
 }
+
+const MATCHED = {
+  default: (launcher) => `the default; \`${launcher} -l\` lists the others, \`${launcher} -l <name>\` picks one`,
+  prefix: () => 'matched by the start of its name',
+  contains: () => 'matched by part of its name',
+  typo: () => 'the closest name to what was typed',
+};
+
+/** The lines a launcher prints before a local session: which model, how it was picked, and the wait. */
+export function localNotice({ model, match }, launcher) {
+  if (!model) return ['Starting the local server: a cold start takes about 20 s.'];
+  const how = MATCHED[match]?.(launcher);
+  return [`Local model: ${model}${how ? ` (${how})` : ''}`, 'Loading it on the local server: a cold start or a model switch takes about 20 s.'];
+}

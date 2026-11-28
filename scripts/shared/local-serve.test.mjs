@@ -80,3 +80,15 @@ test('localInvocation: rebuilds a local launch with the chosen model; -l on anot
   assert.match(localInvocation('mu', api, { list }).error, /-l picks a model of a local provider/);
   assert.deepEqual(localInvocation(null, api, { list }), { invocation: api(), model: null, match: null });
 });
+
+test('localNotice: names the model, how it was picked, how to pick another, and the wait', async () => {
+  const { localNotice } = await import('./local-serve.mjs');
+  assert.deepEqual(localNotice({ model: 'qwen3.8-27b', match: 'default' }, 'ccla'), [
+    'Local model: qwen3.8-27b (the default; `ccla -l` lists the others, `ccla -l <name>` picks one)',
+    'Loading it on the local server: a cold start or a model switch takes about 20 s.',
+  ]);
+  assert.equal(localNotice({ model: 'qwen3-coder-30b-a3b', match: 'contains' }, 'codla')[0],
+    'Local model: qwen3-coder-30b-a3b (matched by part of its name)');
+  assert.equal(localNotice({ model: 'm', match: 'exact' }, 'ccla')[0], 'Local model: m');
+  assert.deepEqual(localNotice({ model: null, match: null }, 'ccla'), ['Starting the local server: a cold start takes about 20 s.']);
+});
