@@ -7,7 +7,7 @@
 // those wrappers exec this script with the provider name.
 
 import { spawn } from 'child_process';
-import { statSync, writeFileSync } from 'fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { homedir } from 'os';
@@ -110,6 +110,19 @@ if (serve) {
   const served = await serveLocal(serve, { model: local.model });
   if (served.error) { console.error(`[codex] ${served.error}`); process.exit(1); }
   if (served.contextWindow) args.unshift('--config', `model_context_window=${served.contextWindow}`);
+  // The chosen model lives in serve.toml, not the catalogue: give Codex a catalog entry for it.
+  const at = args.findIndex((a) => a.startsWith('model_catalog_json='));
+  if (local.model && at !== -1) {
+    const { withModels } = await import('../setup/inject-codex-providers.mjs');
+    const catalog = args[at].slice('model_catalog_json='.length);
+    const text = existsSync(catalog) ? readFileSync(catalog, 'utf8') : '';
+    const merged = withModels(text, [local.model]);
+    if (merged !== text) {
+      const localCatalog = join(dirname(catalog), 'models-local.json');
+      writeFileSync(localCatalog, merged);
+      args[at] = `model_catalog_json=${localCatalog}`;
+    }
+  }
 }
 
 // Codex runs through ai-lab's session launcher, which mints or inherits LAB_SESSION (session-launcher.mjs).
