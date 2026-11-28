@@ -17,3 +17,10 @@ test('pickName: an ambiguous or unknown name picks nothing', () => {
   assert.deepEqual(pickName('', MODELS), { name: null, match: null });
   assert.deepEqual(pickName('x', []), { name: null, match: null });
 });
+
+test('pickName: among prefix matches, the one every other extends wins', () => {
+  const names = ['muse-glimmer-30b', 'muse-glimmer-30b-640k', 'qwen3.8-27b'];
+  assert.deepEqual(pickName('muse', names), { name: 'muse-glimmer-30b', match: 'prefix' });
+  assert.deepEqual(pickName('640', names), { name: 'muse-glimmer-30b-640k', match: 'contains' });
+  assert.deepEqual(pickName('muse-glimmer-30b-6', names), { name: 'muse-glimmer-30b-640k', match: 'prefix' });
+});

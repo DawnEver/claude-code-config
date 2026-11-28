@@ -1,8 +1,9 @@
 // scripts/shared/pick-name.mjs -- what a typed short name means among a list of names.
 //
 // One rule for every quick pick (`-s <seat>`, `-l <local model>`): the exact name, else the ONE name it is
-// a prefix of, else the ONE name containing it, else the ONE name within MAX_TYPO edits. Anything else
-// picks nothing and the caller names every choice: guessing would run the wrong account or model.
+// a prefix of (or the one all of those extend), else the same for a contained part, else the ONE name within
+// MAX_TYPO edits. Anything else picks nothing and the caller names every choice: guessing would run the
+// wrong account or model.
 
 const MAX_TYPO = 2;
 
@@ -23,7 +24,9 @@ export function pickName(input, names) {
   if (names.includes(typed)) return { name: typed, match: 'exact' };
   for (const [match, hit] of [['prefix', (n) => n.startsWith(typed)], ['contains', (n) => n.includes(typed)]]) {
     const found = names.filter(hit);
-    if (found.length === 1) return { name: found[0], match };
+    // Several, but one that every other extends (`muse` -> muse-x over muse-x-640k): that one.
+    const root = found.reduce((a, b) => (a.length <= b.length ? a : b), found[0]);
+    if (found.length && found.every((n) => n.startsWith(root))) return { name: root, match };
     if (found.length > 1) return { name: null, match: null };
   }
   const near = names.map((n) => [n, distance(typed, n)]).filter(([, d]) => d <= MAX_TYPO).sort((x, y) => x[1] - y[1]);
