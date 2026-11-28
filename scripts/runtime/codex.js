@@ -81,13 +81,20 @@ try {
 
 const argv = process.argv.slice(2);
 const provider = argv[0] && !argv[0].startsWith('-') ? argv.shift() : '';
+const { serveLocal, takeLocalModel, localInvocation } = await import('../shared/local-serve.mjs');
+// `-l <model>` / `--local-model <model>`: a local provider's model; a bare `-l` lists them.
+const localFlag = takeLocalModel(argv);
 const extraArgs = argv;
 
-const { env, args, error, notice, serve } = buildCodexInvocation({
+const local = localInvocation(localFlag, (model) => buildCodexInvocation({
   provider: provider || null,
   extraArgs,
   envSettingsPath,
-});
+  model,
+}));
+if (local.listing !== undefined) { process.stdout.write(local.listing); process.exit(0); }
+if (local.error) { console.error(`[codex] ${local.error}`); process.exit(1); }
+const { env, args, error, notice, serve } = local.invocation;
 
 if (error) {
   console.error(error);
@@ -99,10 +106,10 @@ console.log(provider ? `[codex] Using provider: ${provider}` : '[codex] Using de
 
 // A local provider's server starts on demand; codex compacts against the running server's context.
 if (serve) {
-  const { serveLocal } = await import('../shared/local-serve.mjs');
-  const local = await serveLocal(serve);
-  if (local.error) { console.error(`[codex] ${local.error}`); process.exit(1); }
-  if (local.contextWindow) args.unshift('--config', `model_context_window=${local.contextWindow}`);
+  if (local.model) console.log(`[codex] Local model: ${local.model}${local.match === 'exact' ? '' : ` (${local.match})`}`);
+  const served = await serveLocal(serve, { model: local.model });
+  if (served.error) { console.error(`[codex] ${served.error}`); process.exit(1); }
+  if (served.contextWindow) args.unshift('--config', `model_context_window=${served.contextWindow}`);
 }
 
 // Codex runs through ai-lab's session launcher, which mints or inherits LAB_SESSION (session-launcher.mjs).

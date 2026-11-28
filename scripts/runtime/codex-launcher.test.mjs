@@ -199,3 +199,8 @@ test('an api row is neither served nor local-only', () => {
   assert.equal(serve, undefined);
   assert.equal(env.HARNESS_LOCAL_ONLY, undefined);
 });
+
+test('a chosen local model is codex --model', () => {
+  const { args } = invoke({}, {}, { provider: 'llamacpp', model: 'qwen3-coder-30b-a3b' });
+  assert.equal(args[args.indexOf('--model') + 1], 'qwen3-coder-30b-a3b');
+});

@@ -16,6 +16,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { pickName } from './pick-name.mjs';
 
 const ALIAS = /^[a-z0-9][a-z0-9-]*$/;
 export const isValidAlias = (alias) => typeof alias === 'string' && ALIAS.test(alias);
@@ -67,31 +68,16 @@ export const seatHome = (alias, seats, machine, home = os.homedir()) =>
 export const seatOf = (dir, seats, machine, home = os.homedir()) => aliasOf(dir, home)
   ?? (path.resolve(dir) === path.resolve(baseDir(home)) ? baseSeat(seats, machine, home) : null);
 
-const distance = (a, b) => {
-  let row = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i++) {
-    const next = [i];
-    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    row = next;
-  }
-  return row[b.length];
-};
-const MAX_TYPO = 2;
-
 /**
- * What a typed seat name means among `aliases`: the exact alias, else the one alias it is a
- * prefix of, else the one alias within MAX_TYPO edits. Anything else is an error naming every
- * choice: guessing between seats would run as the wrong account.
- * @returns {{alias: string, match: 'exact'|'prefix'|'typo'}|{error: string}}
+ * What a typed seat name means among `aliases` (pick-name.mjs): exact, a unique prefix, a unique contained
+ * part, or a unique near typo. Anything else is an error naming every choice: guessing between seats would
+ * run as the wrong account.
+ * @returns {{alias: string, match: 'exact'|'prefix'|'contains'|'typo'}|{error: string}}
  */
 export function resolveSeat(input, aliases) {
-  const name = String(input ?? '').trim().toLowerCase();
   const choices = aliases.length ? aliases.join(', ') : 'none (add this machine to `seats` in claude_env_settings.json)';
-  if (aliases.includes(name)) return { alias: name, match: 'exact' };
-  const prefixed = name ? aliases.filter((a) => a.startsWith(name)) : [];
-  if (prefixed.length === 1) return { alias: prefixed[0], match: 'prefix' };
-  const near = name ? aliases.map((a) => [a, distance(name, a)]).filter(([, d]) => d <= MAX_TYPO).sort((x, y) => x[1] - y[1]) : [];
-  if (near.length && (near.length === 1 || near[0][1] < near[1][1])) return { alias: near[0][0], match: 'typo' };
+  const picked = pickName(input, aliases);
+  if (picked.name) return { alias: picked.name, match: picked.match };
   return { error: `unknown seat ${JSON.stringify(input ?? '')}; seats on this machine: ${choices}` };
 }
 

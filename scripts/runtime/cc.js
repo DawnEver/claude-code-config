@@ -21,7 +21,7 @@ const sync = syncBeforeLaunch({ stampFile: join(homedir(), '.claude', '.harness-
 if (sync.notice) console.error(sync.notice);
 process.env.CC_CONFIG_STARTUP_SYNCED = '1';
 const [{ buildClaudeInvocation }, { prepareSpawn }, { applyGlobalDefaults }, { accountFile, configDir },
-  { channelServerPath, ensureChannelServer }, { readBridgeConfig }, { ENV_SETTINGS_PATH }, { sessionSpawn }, { serveLocal }] = await Promise.all([
+  { channelServerPath, ensureChannelServer }, { readBridgeConfig }, { ENV_SETTINGS_PATH }, { sessionSpawn }, { serveLocal, takeLocalModel, localInvocation }] = await Promise.all([
   import('./cc-launcher.mjs'),
   import('./win-spawn.mjs'),
   import('../shared/claude-defaults.mjs'),
@@ -50,14 +50,20 @@ const provider = argv[0] && !argv[0].startsWith('-') ? argv.shift() : '';
 // has neither flag.
 const seatAt = argv.findIndex((a) => a === '--seat' || a === '-s');
 const seat = seatAt === -1 ? null : argv.splice(seatAt, 2)[1] ?? '';
+// `-l <model>` / `--local-model <model>`: a local provider's model (local-serve.mjs); a bare `-l` lists them.
+const localFlag = takeLocalModel(argv);
 const extraArgs = argv;
 
-const { env, args, error, seat: resolvedSeat, seatMatch, notice, serve } = buildClaudeInvocation({
+const local = localInvocation(localFlag, (model) => buildClaudeInvocation({
   provider: provider || null,
   extraArgs,
   envSettingsPath,
   seat,
-});
+  model,
+}));
+if (local.listing !== undefined) { process.stdout.write(local.listing); process.exit(0); }
+if (local.error) { console.error(`[cc] ${local.error}`); process.exit(1); }
+const { env, args, error, seat: resolvedSeat, seatMatch, notice, serve } = local.invocation;
 
 if (error) {
   console.error(error);
@@ -72,8 +78,9 @@ if (notice) console.log(notice);
 
 // A local provider's server is started on demand by ai-lab (its serve.toml); its refusal names the remedy.
 if (serve) {
-  const local = await serveLocal(serve);
-  if (local.error) { console.error(`[cc] ${local.error}`); process.exit(1); }
+  if (local.model) console.log(`[cc] Local model: ${local.model}${local.match === 'exact' ? '' : ` (${local.match})`}`);
+  const served = await serveLocal(serve, { model: local.model });
+  if (served.error) { console.error(`[cc] ${served.error}`); process.exit(1); }
 }
 
 // Best-effort: a UI preference must never block a launch.

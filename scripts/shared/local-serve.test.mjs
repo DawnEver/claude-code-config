@@ -29,3 +29,54 @@ test('the launcher holds the server by its pid and releases it by the same pid',
     ['-m', 'ai_lab.serve', 'release', 'llamacpp', '--holder', '77'],
   ]);
 });
+
+test('chooseLocalModel: the picked name, else the default; an unknown name lists every model', async () => {
+  const { chooseLocalModel } = await import('./local-serve.mjs');
+  const list = { models: ['muse-glimmer-30b', 'qwen3-coder-30b-a3b', 'qwen3.8-27b'], default: 'qwen3.8-27b' };
+  assert.deepEqual(chooseLocalModel('coder', list), { model: 'qwen3-coder-30b-a3b', match: 'contains', error: null });
+  assert.deepEqual(chooseLocalModel(null, list), { model: 'qwen3.8-27b', match: 'default', error: null });
+  assert.match(chooseLocalModel('qwen', list).error, /no local model "qwen".*muse-glimmer-30b, qwen3-coder-30b-a3b, qwen3\.8-27b/);
+  assert.deepEqual(chooseLocalModel(null, { models: [], default: null }), { model: null, match: null, error: null }, 'a single-model server');
+});
+
+test('serveLocal loads the chosen model and reads that model context', async () => {
+  const calls = [];
+  const out = await serveLocal('llamacpp', { run: (a) => { calls.push(a); return { status: 0 }; }, read, holder: 5, model: 'm1',
+    fetchJson: async (url) => (url === 'http://127.0.0.1:8080/props?model=m1' ? { default_generation_settings: { n_ctx: 131072 } } : null) });
+  assert.deepEqual(calls[0], ['-m', 'ai_lab.serve', 'ensure', 'llamacpp', '--holder', '5', '--model', 'm1']);
+  assert.equal(out.contextWindow, 131072);
+});
+
+test('takeLocalModel: -l / --local-model leave argv; a missing value means list', async () => {
+  const { takeLocalModel } = await import('./local-serve.mjs');
+  const a = ['-l', 'coder', '-p', 'hi'];
+  assert.equal(takeLocalModel(a), 'coder');
+  assert.deepEqual(a, ['-p', 'hi']);
+  const b = ['--local-model=muse', 'x'];
+  assert.equal(takeLocalModel(b), 'muse');
+  assert.deepEqual(b, ['x']);
+  const c = ['-l', '-p', 'hi'];
+  assert.equal(takeLocalModel(c), '', 'no value: list');
+  assert.deepEqual(c, ['-p', 'hi']);
+  assert.equal(takeLocalModel(['-p', 'hi']), null);
+});
+
+test('localChoice: lists with the default starred, or picks', async () => {
+  const { localChoice } = await import('./local-serve.mjs');
+  const list = () => ({ models: ['muse-glimmer-30b', 'qwen3.8-27b'], default: 'qwen3.8-27b' });
+  assert.equal(localChoice('', 'llamacpp', { list }).listing, '  muse-glimmer-30b\n* qwen3.8-27b (default)\n');
+  assert.equal(localChoice('mu', 'llamacpp', { list }).model, 'muse-glimmer-30b');
+  assert.equal(localChoice(null, 'llamacpp', { list }).model, 'qwen3.8-27b');
+  assert.match(localChoice('x', 'llamacpp', { list: () => ({ error: 'boom' }) }).error, /boom/);
+});
+
+test('localInvocation: rebuilds a local launch with the chosen model; -l on another provider is refused', async () => {
+  const { localInvocation } = await import('./local-serve.mjs');
+  const list = () => ({ models: ['muse-glimmer-30b', 'qwen3.8-27b'], default: 'qwen3.8-27b' });
+  const local = (model) => ({ error: null, serve: 'llamacpp', model });
+  assert.deepEqual(localInvocation('mu', local, { list }), { invocation: local('muse-glimmer-30b'), model: 'muse-glimmer-30b', match: 'prefix' });
+  assert.equal(localInvocation('', local, { list }).listing, '  muse-glimmer-30b\n* qwen3.8-27b (default)\n');
+  const api = () => ({ error: null, serve: undefined });
+  assert.match(localInvocation('mu', api, { list }).error, /-l picks a model of a local provider/);
+  assert.deepEqual(localInvocation(null, api, { list }), { invocation: api(), model: null, match: null });
+});
