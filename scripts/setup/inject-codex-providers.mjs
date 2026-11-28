@@ -363,3 +363,16 @@ export function regenerateCodexArtifacts({ settingsPath, codexConfigPath, models
 
   return { settings: status, ...(error ? { error } : {}), cache: read.error ?? 'ok', providers, models };
 }
+
+/**
+ * *catalogText* (a models.json) with a schema-complete entry for every id in *ids* it lacks. A local
+ * provider's models live in ai-lab's serve.toml, not the catalogue, so codla adds the chosen one at launch:
+ * without an entry Codex falls back to its own metadata for the model.
+ */
+export function withModels(catalogText, ids) {
+  const catalog = catalogText ? JSON.parse(catalogText) : { models: [] };
+  const have = new Set(catalog.models.map((m) => m.slug));
+  const missing = ids.filter((id) => !have.has(id));
+  if (!missing.length) return catalogText;
+  return JSON.stringify({ ...catalog, models: [...catalog.models, ...missing.map(modelEntry)] }, null, 2) + '\n';
+}

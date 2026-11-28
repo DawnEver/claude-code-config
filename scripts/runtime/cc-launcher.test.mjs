@@ -280,3 +280,10 @@ test('an api row keeps its base URL and is neither served nor local-only', () =>
   assert.equal(serve, undefined);
   assert.equal(env.HARNESS_LOCAL_ONLY, undefined);
 });
+
+test('a chosen local model drives every role', () => {
+  const { env, error } = invoke({}, {}, { provider: 'llamacpp', model: 'qwen3-coder-30b-a3b' });
+  assert.equal(error, null);
+  for (const k of ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL',
+    'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL']) assert.equal(env[k], 'qwen3-coder-30b-a3b', k);
+});

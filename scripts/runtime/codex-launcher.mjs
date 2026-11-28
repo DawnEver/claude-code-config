@@ -121,6 +121,8 @@ export function buildCodexInvocation({
   baseEnv = process.env,
   codexHome = resolveCodexHome({ env: baseEnv }),
   startDaemon = startCodexDaemon,
+  // A local model chosen with `-l` (local-serve.mjs chooseLocalModel).
+  model = null,
 }) {
   // Provenance (HARNESS_*, GIT_COMMITTER_NAME) is NOT injected here: Codex may run
   // commands in a shared daemon this env never reaches. setup writes it into
@@ -171,7 +173,7 @@ export function buildCodexInvocation({
   // keeps OpenAI's built-in model list; it must be absolute (applied on startup, no `~`).
   const args = ['--config', `model_provider=${provider}`,
     '--config', `model_catalog_json=${join(codexHome, 'models.json')}`];
-  const models = row.models || {};
+  const models = model ? { codex: model } : row.models || {};
   if (models.codex || models.base) args.push('--model', codexModel(models));
 
   if (row.auth !== 'local') return { env, args: [...args, ...extraArgs], provider, available, error: null };

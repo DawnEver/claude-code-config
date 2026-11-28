@@ -74,6 +74,8 @@ export function buildClaudeInvocation({
   withKey = true,
   // The launch repo's .claude/automode.json for a trusted origin (repo-automode.mjs).
   repoSettings = repoAutoModeArgs,
+  // A local model chosen with `-l` (local-serve.mjs chooseLocalModel): it drives every role.
+  model = null,
 }) {
   const env = { ...process.env };
   for (const k of PROVIDER_KEYS) delete env[k];
@@ -137,7 +139,7 @@ export function buildClaudeInvocation({
   }
   // The Claude-role model map is the catalogue's; `base` is ANTHROPIC_MODEL and each role
   // falls back to it. Codex derives its model from the same map (codex-launcher.mjs).
-  const m = row.models || {};
+  const m = model ? { base: model } : row.models || {};
   if (m.base) {
     env.ANTHROPIC_MODEL = m.base;
     env.ANTHROPIC_DEFAULT_FABLE_MODEL = m.fable ?? m.base;

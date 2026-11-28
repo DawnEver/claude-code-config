@@ -21,7 +21,7 @@ const sync = syncBeforeLaunch({ stampFile: join(homedir(), '.claude', '.harness-
 if (sync.notice) console.error(sync.notice);
 process.env.CC_CONFIG_STARTUP_SYNCED = '1';
 const [{ buildClaudeInvocation }, { prepareSpawn }, { applyGlobalDefaults }, { accountFile, configDir },
-  { channelServerPath, ensureChannelServer }, { readBridgeConfig }, { ENV_SETTINGS_PATH }, { sessionSpawn }, { serveLocal }] = await Promise.all([
+  { channelServerPath, ensureChannelServer }, { readBridgeConfig }, { ENV_SETTINGS_PATH }, { sessionSpawn }, { serveLocal, takeLocalModel, localInvocation, localNotice }] = await Promise.all([
   import('./cc-launcher.mjs'),
   import('./win-spawn.mjs'),
   import('../shared/claude-defaults.mjs'),
@@ -50,14 +50,20 @@ const provider = argv[0] && !argv[0].startsWith('-') ? argv.shift() : '';
 // has neither flag.
 const seatAt = argv.findIndex((a) => a === '--seat' || a === '-s');
 const seat = seatAt === -1 ? null : argv.splice(seatAt, 2)[1] ?? '';
+// `-l <model>` / `--local-model <model>`: a local provider's model (local-serve.mjs); a bare `-l` lists them.
+const localFlag = takeLocalModel(argv);
 const extraArgs = argv;
 
-const { env, args, error, seat: resolvedSeat, seatMatch, notice, serve } = buildClaudeInvocation({
+const local = localInvocation(localFlag, (model) => buildClaudeInvocation({
   provider: provider || null,
   extraArgs,
   envSettingsPath,
   seat,
-});
+  model,
+}));
+if (local.listing !== undefined) { process.stdout.write(local.listing); process.exit(0); }
+if (local.error) { console.error(`[cc] ${local.error}`); process.exit(1); }
+const { env, args, error, seat: resolvedSeat, seatMatch, notice, serve } = local.invocation;
 
 if (error) {
   console.error(error);
@@ -72,8 +78,9 @@ if (notice) console.log(notice);
 
 // A local provider's server is started on demand by ai-lab (its serve.toml); its refusal names the remedy.
 if (serve) {
-  const local = await serveLocal(serve);
-  if (local.error) { console.error(`[cc] ${local.error}`); process.exit(1); }
+  for (const line of localNotice(local, 'ccla')) console.log(`[cc] ${line}`);
+  const served = await serveLocal(serve, { model: local.model });
+  if (served.error) { console.error(`[cc] ${served.error}`); process.exit(1); }
 }
 
 // Best-effort: a UI preference must never block a launch.
@@ -98,4 +105,8 @@ if (session.notice) console.error(`[cc] ${session.notice}`);
 // or a cmd metacharacter is mangled. `prepareSpawn` quotes for us.
 const launch = prepareSpawn(session.command, session.args, { env });
 const child = spawn(launch.command, launch.args, { ...launch.options, env, stdio: 'inherit' });
-child.on('exit', code => process.exit(code ?? 0));
+child.on('exit', async (code) => {
+  // A local provider's server stops with its last session (ai_lab.serve release).
+  if (serve) (await import('../shared/local-serve.mjs')).releaseLocal(serve);
+  process.exit(code ?? 0);
+});

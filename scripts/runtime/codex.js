@@ -7,7 +7,7 @@
 // those wrappers exec this script with the provider name.
 
 import { spawn } from 'child_process';
-import { statSync, writeFileSync } from 'fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { homedir } from 'os';
@@ -81,13 +81,20 @@ try {
 
 const argv = process.argv.slice(2);
 const provider = argv[0] && !argv[0].startsWith('-') ? argv.shift() : '';
+const { serveLocal, takeLocalModel, localInvocation, localNotice } = await import('../shared/local-serve.mjs');
+// `-l <model>` / `--local-model <model>`: a local provider's model; a bare `-l` lists them.
+const localFlag = takeLocalModel(argv);
 const extraArgs = argv;
 
-const { env, args, error, notice, serve } = buildCodexInvocation({
+const local = localInvocation(localFlag, (model) => buildCodexInvocation({
   provider: provider || null,
   extraArgs,
   envSettingsPath,
-});
+  model,
+}));
+if (local.listing !== undefined) { process.stdout.write(local.listing); process.exit(0); }
+if (local.error) { console.error(`[codex] ${local.error}`); process.exit(1); }
+const { env, args, error, notice, serve } = local.invocation;
 
 if (error) {
   console.error(error);
@@ -99,10 +106,23 @@ console.log(provider ? `[codex] Using provider: ${provider}` : '[codex] Using de
 
 // A local provider's server starts on demand; codex compacts against the running server's context.
 if (serve) {
-  const { serveLocal } = await import('../shared/local-serve.mjs');
-  const local = await serveLocal(serve);
-  if (local.error) { console.error(`[codex] ${local.error}`); process.exit(1); }
-  if (local.contextWindow) args.unshift('--config', `model_context_window=${local.contextWindow}`);
+  for (const line of localNotice(local, 'codla')) console.log(`[codex] ${line}`);
+  const served = await serveLocal(serve, { model: local.model });
+  if (served.error) { console.error(`[codex] ${served.error}`); process.exit(1); }
+  if (served.contextWindow) args.unshift('--config', `model_context_window=${served.contextWindow}`);
+  // The chosen model lives in serve.toml, not the catalogue: give Codex a catalog entry for it.
+  const at = args.findIndex((a) => a.startsWith('model_catalog_json='));
+  if (local.model && at !== -1) {
+    const { withModels } = await import('../setup/inject-codex-providers.mjs');
+    const catalog = args[at].slice('model_catalog_json='.length);
+    const text = existsSync(catalog) ? readFileSync(catalog, 'utf8') : '';
+    const merged = withModels(text, [local.model]);
+    if (merged !== text) {
+      const localCatalog = join(dirname(catalog), 'models-local.json');
+      writeFileSync(localCatalog, merged);
+      args[at] = `model_catalog_json=${localCatalog}`;
+    }
+  }
 }
 
 // Codex runs through ai-lab's session launcher, which mints or inherits LAB_SESSION (session-launcher.mjs).
@@ -116,4 +136,8 @@ if (session.notice) console.error(`[codex] ${session.notice}`);
 // reached Codex as separate words. `prepareSpawn` quotes for us.
 const launch = prepareSpawn(session.command, session.args, { env });
 const child = spawn(launch.command, launch.args, { ...launch.options, env, stdio: 'inherit' });
-child.on('exit', code => process.exit(code ?? 0));
+child.on('exit', async (code) => {
+  // A local provider's server stops with its last session (ai_lab.serve release).
+  if (serve) (await import('../shared/local-serve.mjs')).releaseLocal(serve);
+  process.exit(code ?? 0);
+});
