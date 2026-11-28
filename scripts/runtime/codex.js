@@ -116,4 +116,8 @@ if (session.notice) console.error(`[codex] ${session.notice}`);
 // reached Codex as separate words. `prepareSpawn` quotes for us.
 const launch = prepareSpawn(session.command, session.args, { env });
 const child = spawn(launch.command, launch.args, { ...launch.options, env, stdio: 'inherit' });
-child.on('exit', code => process.exit(code ?? 0));
+child.on('exit', async (code) => {
+  // A local provider's server stops with its last session (ai_lab.serve release).
+  if (serve) (await import('../shared/local-serve.mjs')).releaseLocal(serve);
+  process.exit(code ?? 0);
+});
