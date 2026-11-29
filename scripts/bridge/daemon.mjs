@@ -34,6 +34,7 @@ import { readMachineName } from '../shared/machine.mjs';
 import { TelegramClient, ATTACHMENT_LIMITS } from './telegram.mjs';
 import { CodexAdapter, CodexHomes } from './codex-adapter.mjs';
 import { CodexLocalObserver } from './codex-local.mjs';
+import { ForgeWake } from '../shared/forge-wake.mjs';
 import { resolveCodexHome, codexHomeKey } from '../shared/codex-home.mjs';
 import { ClaudeAdapter } from './claude-adapter.mjs';
 import { AgyAdapter, AGY_CWD_FILE } from './agy-adapter.mjs';
@@ -965,7 +966,7 @@ export async function main() {
   // that mismatch read as a change every minute and handed the daemon over every minute.
   const startConfig = bridgeConfigRevision();
   writePrivateFile(RUNTIME_FILE, JSON.stringify({ port, token: claude.token, pid: process.pid, sourceRevision, configRevision: startConfig }, null, 2));
-  const codex = new CodexHomes({ create: (home, refPrefix) => new CodexAdapter({ home, refPrefix, sources: config.codexSources,
+  const codex = new CodexHomes({ create: (home, refPrefix) => new CodexAdapter({ home, refPrefix, sources: config.codexSources, wake: (o) => new ForgeWake(o),
     localObserver: new CodexLocalObserver({ root: path.join(home, 'sessions'), sources: config.codexSources }) }) });
   // The pinned card's account and load: the dashboard push's last reading, else a sample of its own.
   const resources = new ResourceReader();

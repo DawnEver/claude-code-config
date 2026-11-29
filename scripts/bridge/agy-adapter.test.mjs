@@ -369,3 +369,9 @@ test('end to end over the Claude IPC: wrong token fails open to {}', async () =>
     assert.deepEqual(ups, []);
   } finally { agy.close(); await claude.close(); }
 });
+
+test('waking an idle agy session is named unsupported with its cause', async () => {
+  const { FORGE_WAKE } = await import('./agy-adapter.mjs');
+  assert.equal(FORGE_WAKE.supported, false);
+  assert.match(FORGE_WAKE.cause, /idle session/);
+});
