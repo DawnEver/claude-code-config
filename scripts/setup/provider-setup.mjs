@@ -6,7 +6,12 @@ import { spawnSync } from 'child_process';
 import { PROVIDER_CACHE_PATH, writeProviderCache } from '../shared/provider-cache.mjs';
 import { ownPython } from '../shared/own-python.mjs';
 
-/** Regenerate the provider cache. @returns {{ok:true, providers:number, python:string} | {error:string}} */
-export function refreshProviderCache({ python = ownPython(), path = PROVIDER_CACHE_PATH, run = spawnSync } = {}) {
+/**
+ * Regenerate the provider cache. With the own env unbuilt (`env.error`) nothing runs: the env failure is the
+ * cause, reported once by the env step, never again as a stale cache.
+ * @returns {{ok:true, providers:number, python:string} | {error:string} | {skipped:string}}
+ */
+export function refreshProviderCache({ env = { ok: true }, python = ownPython(), path = PROVIDER_CACHE_PATH, run = spawnSync } = {}) {
+  if (env.error) return { skipped: 'own .venv was not built (ERR .venv above); provider cache and codex artifacts left as they were' };
   return writeProviderCache({ python, path, run });
 }

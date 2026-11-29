@@ -185,7 +185,7 @@ repo's layout and wrappers whose name was retired, then re-runs `setup()`. It al
 cc-market plugin's `migrations/migrate.mjs` against the current project. Re-run after any repo
 layout change.
 
-`npm run setup` also builds cc-config's own `.venv` and writes `~/.claude/provider-cache.json`
+`npm run setup` also builds cc-config's own `.venv` (via `dev_lab.dev.dep --bootstrap`: beside the live env, then the link is repointed, so running sessions never block it) and writes `~/.claude/provider-cache.json`
 from the ai-lab it pins. API keys live in the git credential
 store (`python -m ai_lab.auth login <provider> --task session`). See [`providers.md`](providers.md).
 
