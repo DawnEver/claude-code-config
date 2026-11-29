@@ -121,6 +121,12 @@ origin, a fragment with other keys, or an explicit `--settings`). Codex has no a
 from `[shell_environment_policy.set]` in the per-host `~/.codex/config.toml` that setup composes,
 so they apply however Codex was started (including the shared app-server daemon).
 
+The default Codex model is declared once, in `scripts/shared/codex-model.mjs` (user ruling
+2026-11-29: `gpt-6.2-sol`). Setup states it at the root of every composed `~/.codex/config.toml`,
+overriding any root `model` in the synced `codex_config.toml`; the template states none. `doctor`
+(`codex-model`) fails a host file that drifted (re-run setup) and warns on a payload still stating one.
+Provider launches still pass their own `--model` ([providers](providers.md)).
+
 ## Adding a host to the fleet
 
 Everything below is per user account; nothing needs admin rights.

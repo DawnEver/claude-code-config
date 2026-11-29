@@ -12,7 +12,28 @@ import {
   CODEX_TOML_START_MARKER,
   CODEX_TOML_END_MARKER,
   withoutRetiredCodexRootKey,
+  rootCodexModel,
 } from './codex-config-compose.mjs';
+import { readFileSync } from 'node:fs';
+import { CODEX_DEFAULT_MODEL } from '../shared/codex-model.mjs';
+
+const TEMPLATE = readFileSync(new URL('../../codex_config.template.toml', import.meta.url), 'utf8');
+
+test('the Codex default model is declared once: the template states none, composition states the declaration', () => {
+  assert.equal(CODEX_DEFAULT_MODEL, 'gpt-6.2-sol'); // user ruling 2026-11-29
+  assert.equal(rootCodexModel(TEMPLATE), null, 'codex_config.template.toml must not state a root model');
+  assert.equal(rootCodexModel(composeCodexConfig({ head: TEMPLATE })), CODEX_DEFAULT_MODEL);
+});
+
+test('planted: a head still stating another model is detected and overridden, nested model keys untouched', () => {
+  const head = 'model = "gpt-6.1-sol"\n[profiles.fast]\nmodel = "mini"\n';
+  assert.equal(rootCodexModel(head), 'gpt-6.1-sol');
+  const out = composeCodexConfig({ head });
+  assert.equal(rootCodexModel(out), CODEX_DEFAULT_MODEL);
+  assert.doesNotMatch(out, /6.1/);
+  assert.ok(out.includes('[profiles.fast]\nmodel = "mini"'));
+  assert.equal(composeCodexConfig({ head: out }), out);
+});
 
 test('local composition omits the retired root WSL flag without changing nested keys or string data', () => {
   const key = 'windows_wsl_setup_acknowledged';
@@ -213,7 +234,7 @@ test('composeCodexConfig: round-trips through split without drifting', () => {
 test('composeCodexConfig: omits the marker block entirely when there are no providers', () => {
   const out = composeCodexConfig({ head: 'model = "x"\n', providersBlock: '', localSections: '' });
   assert.doesNotMatch(out, /setup-managed/);
-  assert.equal(out.trim(), 'model = "x"');
+  assert.equal(out.trim(), `model = "${CODEX_DEFAULT_MODEL}"`);
 });
 
 test('composeCodexConfig: a host with no local sections yields no trailing noise', () => {

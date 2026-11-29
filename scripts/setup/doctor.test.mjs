@@ -11,7 +11,7 @@ import {
   checkPlugins, checkBridgeRevision, checkBridgeSpool, checkProtectedCodexCaches,
   checkMachineName,
   checkCodexShellEnv,
-  checkRetiredCodexRootKey,
+  checkRetiredCodexRootKey, checkCodexModel,
   scanPublicHygiene, parseMarkers, checkPublicHygiene, checkLinks, checkBridgeHost, checkDashboardHost, checkChannelServer,
   cachedContentChecks, treeFingerprint, hookReport, refreshHookReport,
 } from './doctor.js';
@@ -30,6 +30,27 @@ test('doctor reports a retired root Codex flag read-only and ignores nested user
   assert.equal(issue.level, 'FAIL');
   assert.match(issue.detail, /setup\.js/);
   assert.equal(fs.readFileSync(configPath, 'utf8'), stale);
+});
+
+test('doctor names a host config or payload whose Codex model differs from the declaration, read-only', async t => {
+  const { CODEX_DEFAULT_MODEL } = await import('../shared/codex-model.mjs');
+  const dir = tempDir('doctor-codex-model-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const configPath = path.join(dir, 'config.toml'), payloadPath = path.join(dir, 'codex_config.toml');
+  assert.deepEqual(checkCodexModel({ configPath, payloadPath }), [], 'no Codex here: nothing to check');
+  fs.writeFileSync(configPath, `model = "${CODEX_DEFAULT_MODEL}"\n[profiles.x]\nmodel = "other"\n`);
+  fs.writeFileSync(payloadPath, '[tui]\ntheme = "x"\n');
+  assert.deepEqual(checkCodexModel({ configPath, payloadPath }), []);
+  const stale = 'model = "gpt-6.1-sol"\n';
+  fs.writeFileSync(configPath, stale);
+  fs.writeFileSync(payloadPath, stale);
+  const [host, payload] = checkCodexModel({ configPath, payloadPath });
+  assert.equal(host.level, 'FAIL');
+  assert.match(host.title, /gpt-6.1-sol/);
+  assert.match(host.detail, /setup.js/);
+  assert.equal(payload.level, 'WARN');
+  assert.equal(fs.readFileSync(configPath, 'utf8'), stale);
+  assert.equal(fs.readFileSync(payloadPath, 'utf8'), stale);
 });
 
 test('doctor warns about unidentified or dead cache lock owners without changing the lock', async t => {
