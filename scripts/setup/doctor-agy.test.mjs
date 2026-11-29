@@ -36,3 +36,20 @@ test('checkRuleFileSize: passes under 24,000 bytes and FAILs when AGENTS.md or G
   assert.equal(f[0].id, 'rule-file-size');
   assert.equal(f[0].level, 'FAIL');
 });
+
+test('checkAgyConfig: FAIL agy-trust while a declared checkout is not an agy trusted workspace', t => {
+  const home = tempDir('doctor-agy-trust-');
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const agyHome = path.join(home, '.gemini', 'config');
+  const scriptsDir = path.join(home, '.claude', 'scripts');
+  const lab = path.join(home, 'lab');
+  fs.mkdirSync(lab);
+  installAgyConfig({ agyDir: agyHome, scriptsDir, marketDir: null, smoke: () => ({ ok: true }) });
+  const trust = () => checkAgyConfig({ agyHome, scriptsDir, repos: { lab } }).filter(f => f.id === 'agy-trust');
+  assert.equal(trust().length, 1);
+  assert.match(trust()[0].message ?? JSON.stringify(trust()[0]), /lab/);
+  const settings = path.join(home, '.gemini', 'antigravity-cli', 'settings.json');
+  fs.mkdirSync(path.dirname(settings), { recursive: true });
+  fs.writeFileSync(settings, JSON.stringify({ trustedWorkspaces: [lab] }));
+  assert.deepEqual(trust(), []);
+});
