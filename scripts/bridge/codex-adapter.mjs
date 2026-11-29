@@ -76,8 +76,24 @@ const ANSWERABLE_APPROVALS = new Set([
 ]);
 const APPROVAL_RE = /requestApproval$|^(applyPatchApproval|execCommandApproval)$/;
 
+/**
+ * Resume an unloaded thread out of a turn with `text` as its prompt: `codex exec resume <thread> -`, the prompt on
+ * stdin (never through the shell). Resolves on exit 0, rejects naming the exit and stderr.
+ */
+export function execResume(threadId, text, { env = process.env, spawnFn = spawnCodex } = {}) {
+  return new Promise((resolve, reject) => {
+    if (!/^[A-Za-z0-9-]+$/.test(threadId)) { reject(new Error(`not a thread id: ${threadId}`)); return; }
+    const child = spawnFn(['exec', 'resume', threadId, '-'], { stdio: ['pipe', 'ignore', 'pipe'], env });
+    let err = '';
+    child.stderr?.on('data', (d) => { err += d; });
+    child.on('error', reject);
+    child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`codex exec resume exited ${code}: ${err.trim()}`))));
+    child.stdin.end(text);
+  });
+}
+
 /** Spawn `codex <args>`; Windows needs a shell to resolve the npm `.cmd` shim. */
-function spawnCodex(args, opts = {}) {
+export function spawnCodex(args, opts = {}) {
   return IS_WIN
     ? spawn(['codex', ...args].join(' '), { shell: true, windowsHide: true, ...opts })
     : spawn('codex', args, opts);
@@ -181,8 +197,13 @@ export function isMainSession(thread, sources = BRIDGE_DEFAULTS.codexSources, is
 
 export class CodexAdapter extends EventEmitter {
   constructor({ connect = connectProxy, probe = probeDaemon, clientName = 'cc-config-bridge', now = Date.now, resumeRetryMs = 3000, sources = BRIDGE_DEFAULTS.codexSources, localObserver = null, isLocalProvider: isLocal = isLocalProvider,
-    home = null, refPrefix = '' } = {}) {
+    home = null, refPrefix = '', wake = null, resumeOut = execResume } = {}) {
     super();
+    // `wake({session, deliver, refused})`: keeps the thread's forge await armed (scripts/shared/forge-wake.mjs) while
+    // the thread is idle -- loaded and idle, or released -- so a forge event starts a turn (D319 #3). null: off.
+    this.wake = wake;
+    this.wakes = new Map();       // threadId -> ForgeWake
+    this.resumeOut = resumeOut;
     this.isLocalProvider = isLocal;
     // `home`: the CODEX_HOME whose shared app-server this attaches to (null: the inherited one).
     this.env = home ? { ...process.env, CODEX_HOME: home } : process.env;
@@ -232,6 +253,7 @@ export class CodexAdapter extends EventEmitter {
       this.pending.clear();
       this.skipped.clear();
       this.released.clear();
+      for (const id of [...this.wakes.keys()]) this.#unwake(id);
     });
     await new Promise((resolve) => t.onOpen(resolve));
     await rpc.request('initialize', { clientInfo: { name: this.clientName, version: '1' } });
@@ -243,7 +265,26 @@ export class CodexAdapter extends EventEmitter {
     return true;
   }
 
-  stop() { this.transport?.close(); }
+  stop() { this.transport?.close(); for (const id of [...this.wakes.keys()]) this.#unwake(id); }
+
+  /** Arm the thread's forge wake while it is idle (loaded idle, or released); disarm it otherwise. */
+  #syncWake(threadId) {
+    if (!this.wake) return;
+    const th = this.threads.get(threadId);
+    const idle = th ? th.status?.type === 'idle' : this.released.has(threadId);
+    if (!idle) { this.#unwake(threadId); return; }
+    if (this.wakes.has(threadId)) return;
+    this.wakes.set(threadId, this.wake({ session: threadId, deliver: (text) => this.#wakeWith(threadId, text),
+      refused: (text) => this.emit('warn', `forge wake ${threadId}: ${text}`) }).start());
+  }
+
+  #unwake(threadId) { this.wakes.get(threadId)?.stop(); this.wakes.delete(threadId); }
+
+  /** Forge events out of a turn: a loaded thread starts one through the app-server; a released one is resumed. */
+  async #wakeWith(threadId, text) {
+    if (this.threads.has(threadId)) { await this.inject(threadId, text); return; }
+    await this.resumeOut(threadId, text, { env: this.env });
+  }
 
   /** Reconcile subscriptions with the daemon's loaded threads. */
   async refresh() {
@@ -278,7 +319,7 @@ export class CodexAdapter extends EventEmitter {
     for (const id of [...this.threads.keys()]) if (!ids.has(id)) this.#drop(id);
     await this.#reconcileAgents(rpc);
     if (this.rpc !== rpc) return;
-    for (const id of [...this.released.keys()]) if (!ids.has(id)) this.released.delete(id);
+    for (const id of [...this.released.keys()]) if (!ids.has(id)) { this.released.delete(id); this.#syncWake(id); }
     const now = this.now();
     for (const [id, th] of [...this.threads]) if (th.idleSince !== null && now - th.idleSince >= IDLE_RELEASE_MS) this.#release(id, th.updatedAt);
     for (const id of ids) {
@@ -314,6 +355,7 @@ export class CodexAdapter extends EventEmitter {
     this.released.set(threadId, updatedAt ?? 0);
     this.rpc?.request('thread/unsubscribe', { threadId }).catch(() => {});
     this.#drop(threadId);
+    this.#syncWake(threadId);
   }
 
   async #subscribe(threadId) {
@@ -347,6 +389,7 @@ export class CodexAdapter extends EventEmitter {
     if (this.rpc !== rpc) return;
     const released = this.released.get(threadId);
     this.released.delete(threadId);
+    this.#syncWake(threadId);
     const th = r.thread ?? {};
     if (th.ephemeral) return;
     if (!isMainSession(th, this.sources, this.isLocalProvider)) { this.#dismiss(threadId); return; }
@@ -371,6 +414,7 @@ export class CodexAdapter extends EventEmitter {
       updatedAt: th.updatedAt ?? 0,
     };
     this.threads.set(threadId, info);
+    this.#syncWake(threadId);
     // Back from release: what ran since it went quiet replays (updatedAt is seconds).
     const since = released === undefined ? this.connectedAt : released * 1000;
     // modelProvider: the [model_providers.<name>] the thread runs on; 'openai' is the subscription.
@@ -398,6 +442,7 @@ export class CodexAdapter extends EventEmitter {
       this.emit('question-resolved', { ref: key });
     }
     if (!this.threads.delete(threadId)) return;
+    this.#syncWake(threadId);
     this.emit('down', { id: threadId });
   }
 
@@ -414,6 +459,7 @@ export class CodexAdapter extends EventEmitter {
         if (p.status?.type !== 'idle') th.idleSince = null;
         else if (th.status?.type !== 'idle') th.idleSince = this.now();
         th.status = p.status ?? null;
+        this.#syncWake(p.threadId);
         this.emit('status', { id: p.threadId });
         break;
       case 'turn/started':
