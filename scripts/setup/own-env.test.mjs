@@ -13,7 +13,10 @@ test('the dev-lab source is read from this checkout\'s pyproject, never restated
 // Windows refused to remove .venv\Scripts (os error 5). The family door builds beside and repoints the link.
 test('setup builds its own environment through the family door, beside the live one', () => {
   let called;
-  const res = buildOwnEnv({ run: (cmd, args) => { called = [cmd, ...args]; return { status: 0, stdout: '', stderr: '' }; } });
+  let options;
+  const res = buildOwnEnv({ run: (cmd, args, opts) => { called = [cmd, ...args]; options = opts; return { status: 0, stdout: '', stderr: '' }; } });
+  // 2026-11-29: setup ran dep from another cwd and dep refused (a primary checkout's env moves only from it).
+  assert.equal(options.cwd, OWN_ROOT);
   assert.deepEqual(res, { ok: true });
   assert.deepEqual(called, ['uv', 'run', '--no-project', '--python', '>=3.14,<3.15', '--with', SOURCE, 'python', '-m', 'dev_lab.dev.dep', '--bootstrap', OWN_ROOT]);
   // 2026-11-29: without --python uv picked 3.13 and could not resolve dev-lab (>=3.14): the root's requires-python.

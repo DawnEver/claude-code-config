@@ -32,7 +32,8 @@ export function buildOwnEnv({ root = OWN_ROOT, run = spawnSync } = {}) {
   let source, python;
   try { source = devLabSource({ root }); python = requiresPython({ root }); } catch (err) { return { error: err.message }; }
   const args = ['run', '--no-project', '--python', python, '--with', source, 'python', '-m', 'dev_lab.dev.dep', '--bootstrap', root];
-  const res = run('uv', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  // cwd: dep moves a primary checkout's env only when run from that checkout.
+  const res = run('uv', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   if (res.error?.code === 'ENOENT') return { error: 'uv is not installed (https://docs.astral.sh/uv/); cc-config builds its own environment with it' };
   if (res.error) return { error: `uv run failed: ${res.error.message}` };
   if (res.status !== 0) {
