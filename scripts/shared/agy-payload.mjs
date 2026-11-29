@@ -22,8 +22,15 @@ export const AGY_TO_CLAUDE_TOOL = {
   multi_replace_file_content: () => 'MultiEdit',
   read_file: () => 'Read',
   view_file: () => 'Read',
+  view_file_outline: () => 'Read',
+  view_code_item: () => 'Read',
+  view_content_chunk: () => 'Read',
   grep_search: () => 'Grep',
   find_by_name: () => 'Glob',
+  find: () => 'Glob',
+  list_directory: () => 'Glob',
+  read_url_content: () => 'WebFetch',
+  search_web: () => 'WebSearch',
 };
 
 /** Strip Antigravity's `<USER_REQUEST>...</USER_REQUEST>` prompt wrapper. */

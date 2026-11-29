@@ -16,11 +16,11 @@ import { spawnSync } from 'node:child_process';
 import { isTrustedRepo } from '../runtime/repo-automode.mjs';
 import { agyToCanonicalPayload, stripAgyPromptEnvelope } from '../shared/agy-payload.mjs';
 import { ownPython } from '../shared/own-python.mjs';
+import { matchesBashAllow } from '../shared/claude-policy.mjs';
 
 export { stripAgyPromptEnvelope };
 
 const REPAIR_RE = /^[^;&|<>`()\n\r]*-m dev_lab\.dev\.agent_guard --install(?: --force)?$/;
-const SHELL_COMPOUND_RE = /[;&|`\n\r<>]|\$\(/;
 
 const CODEX_TO_CANONICAL_TOOL = {
   exec_command: () => (process.platform === 'win32' ? 'PowerShell' : 'Bash'),
@@ -83,23 +83,6 @@ function matcherAdmits(matcher, toolName) {
   catch { return String(matcher).split('|').includes(String(toolName ?? '')); }
 }
 
-/** Whether a single simple shell command matches a Claude `Bash(<glob>)` allow pattern. */
-export function matchesBashAllow(command, allowPatterns = []) {
-  const cmd = String(command ?? '').trim();
-  if (!cmd || SHELL_COMPOUND_RE.test(cmd)) return false;
-  const normalized = cmd.replace(/\\/g, '/');
-  for (const raw of allowPatterns) {
-    const m = /^Bash\(([\s\S]+)\)$/.exec(String(raw ?? '').trim());
-    if (!m) continue;
-    const pat = m[1].trim().replace(/\\/g, '/');
-    const candidates = pat.endsWith(' *') ? [pat, pat.slice(0, -2)] : [pat];
-    for (const c of candidates) {
-      const re = new RegExp('^' + c.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$');
-      if (re.test(normalized)) return true;
-    }
-  }
-  return false;
-}
 
 function buildChildEnv(baseEnv, repoRoot, host, sessionId) {
   const env = { ...baseEnv, CLAUDE_PROJECT_DIR: repoRoot };

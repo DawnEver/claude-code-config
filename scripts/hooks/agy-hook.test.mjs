@@ -103,3 +103,22 @@ test('CLI: any failure fails open (ask on PreToolUse, {} elsewhere) and exits 0'
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
 });
+
+test('PreToolUse answers from Claude\'s permission rows: allow, deny, else ask', async t => {
+  const d = deps(t, { policy: { allow: ['PowerShell', 'Bash', 'Read'], deny: ['Bash(git push --force*)', 'PowerShell(git push --force*)'] } });
+  const run = cmd => runAgyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'run_command', args: { CommandLine: cmd } } }, d);
+  assert.deepEqual(await run('npm test'), { decision: 'allow' });
+  assert.equal((await run('git push --force')).decision, 'deny');
+  assert.deepEqual(await runAgyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'view_file', args: {} } }, d), { decision: 'allow' });
+  assert.deepEqual(await runAgyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'browser_click_element', args: {} } }, d), { decision: 'ask' }, 'unnamed tool: agy prompts');
+});
+
+test('a project deny and the loop guard still win over Claude\'s allow rows', async t => {
+  const d = deps(t, { policy: { allow: ['PowerShell', 'Bash'], deny: [] }, projectHooks: async () => ({ denyReason: 'REFUSED', contexts: [] }) });
+  assert.deepEqual(await runAgyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'run_command', args: { CommandLine: 'x' } } }, d), { decision: 'deny', reason: 'REFUSED' });
+});
+
+test('SessionStart injects the checkout\'s Claude rules', async t => {
+  const out = await runAgyHook({ hookEventName: 'SessionStart', cwd: 'C:/w/repo' }, deps(t, { rules: start => `rules of ${start}` }));
+  assert.match(out.injectSteps[0].systemMessage.systemMessage, /rules of C:\/w\/repo/);
+});

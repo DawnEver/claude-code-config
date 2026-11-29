@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   installAgyConfig, inspectAgyConfig, managedAgyHook, hookDefinitionId, hookScriptRef, smokeRunCommand,
-  installAgyStatusLine, AGY_DIR, AGY_SETTINGS, HOOK_NAME,
+  installAgyStatusLine, AGY_DIR, AGY_SETTINGS, HOOK_NAME, installAgyTrustedWorkspaces, untrustedWorkspaces,
 } from './agy-config.mjs';
 import { tempDir } from '../shared/temp-dir.mjs';
 
@@ -158,4 +158,24 @@ test('statusLine: sets telemetry: true, preserves user keys, and smoke-checks wh
   assert.equal(installAgyStatusLine({ settingsFile, scriptsDir: o.scriptsDir, smoke: ok }).status, 'written');
   fs.writeFileSync(settingsFile, JSON.stringify({ theme: 'dark', statusLine: { command: '' } }));
   assert.equal(installAgyStatusLine({ settingsFile, scriptsDir: REAL_SCRIPTS }).status, 'written');
+});
+
+test('trustedWorkspaces gains every declared checkout; user entries and order stay', t => {
+  const f = fixture(t);
+  const settingsFile = path.join(f.home, '.gemini', 'antigravity-cli', 'settings.json');
+  const lab = path.join(f.root, 'lab');
+  fs.mkdirSync(lab);
+  fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
+  fs.writeFileSync(settingsFile, JSON.stringify({ statusLine: { command: 'mine' }, trustedWorkspaces: ['C:/user/own', f.repoRoot] }));
+  const repos = { repo: f.repoRoot, lab, gone: path.join(f.root, 'not-here') };
+  assert.deepEqual(untrustedWorkspaces({ settingsFile, repos }), [path.resolve(lab)], 'drift: the declared lab is missing; an absent checkout is never trusted');
+  assert.deepEqual(installAgyTrustedWorkspaces({ settingsFile, repos }), { status: 'written', added: [path.resolve(lab)] });
+  const after = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
+  assert.deepEqual(after.trustedWorkspaces, ['C:/user/own', f.repoRoot, path.resolve(lab)]);
+  assert.deepEqual(after.statusLine, { command: 'mine' });
+  assert.equal(installAgyTrustedWorkspaces({ settingsFile, repos }).status, 'unchanged');
+  assert.deepEqual(untrustedWorkspaces({ settingsFile, repos }), []);
+  fs.writeFileSync(settingsFile, JSON.stringify({ trustedWorkspaces: 'x' }));
+  assert.throws(() => installAgyTrustedWorkspaces({ settingsFile, repos }), /must be an array/);
+  assert.throws(() => installAgyTrustedWorkspaces({ settingsFile: AGY_SETTINGS, repos }), /refusing to write the live/);
 });
