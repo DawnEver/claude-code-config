@@ -222,7 +222,7 @@ test('style: tokens only in :root, every class in use, inline styles only for ge
   const dir = new URL('./public/', import.meta.url);
   const html = fs.readFileSync(new URL('index.html', dir), 'utf8');
   const app = fs.readFileSync(new URL('app.js', dir), 'utf8');
-  const code = app + fs.readFileSync(new URL('view.mjs', dir), 'utf8') + html.slice(html.indexOf('</style>'));
+  const code = app + fs.readFileSync(new URL('view.mjs', dir), 'utf8') + fs.readFileSync(new URL('shared/vocab.mjs', dir), 'utf8') + html.slice(html.indexOf('</style>'));
   const css = html.slice(html.indexOf('<style>'), html.indexOf('</style>')).replace(/\/\*[\s\S]*?\*\//g, '');
   assert.equal(css.match(/:root\s*\{/g)?.length, 1, 'one :root holds every token');
   const body = css.replace(/:root\s*\{[^}]*\}/, '');

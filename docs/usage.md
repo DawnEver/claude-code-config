@@ -27,6 +27,7 @@ L3 readers   Mini App Usage tab (GET /api/usage)   ·   npm run usage (POST /api
 | quota % per window | the live readings the dashboard already takes | `quota_windows`, the highest use per window |
 | CPU / memory / GPU | the bridge's 15 s samples | `resources`, sums per hour |
 | HPC jobs, core-hours, quota, billed budget | a host's declared read door (docs/dashboard.md "HPC") | `hpc_usage`, one row per cluster login per reading hour |
+| provider | resolved per turn by the scan ("Provider" below) | `turns.provider` |
 | project | the cwd's origin repo name (else its dir), an agent worktree counted as its repo | `turns.project` |
 | task | the git branch (a lane: docs/harness-architecture.md) | `turns.branch` |
 | time | a turn runs from its prompt to its last model call or tool result | `started_at`, `ended_at`; view `turn_times` adds the gap since the session's previous turn |
@@ -40,6 +41,30 @@ Antigravity's transcripts are `~/.gemini/antigravity-cli/brain/<conversation>/.s
 (`system`), a call per PLANNER_RESPONSE (`input_tokens` uncached, `cache_read_tokens`, `output_tokens`).
 The session is the conversation id, the client `agy`, the account `agy:<email>` (cli.log's login). agy
 records no cwd or branch: the project comes from the workspace the bridge noted (`agy-cwd.json`), the branch stays empty.
+
+## Provider
+
+Each turn names the provider it spent, resolved once, by the host's scan, through one function
+(`scripts/shared/turn-provider.mjs` `providerOf`): the harness's native provider where the transcript
+states it (a Codex rollout's `model_provider`; `openai` is the subscription); else the model looked up in
+ai-lab's catalogue (each provider's `models`, read through `~/.claude/provider-cache.json`, the `[1m]`
+context suffix dropped), which is how a `ccds` turn reads `deepseek`; else the agent's own vendor
+(`vocab.mjs` `AGENT_VENDORS`: claude -> anthropic, codex -> openai, agy -> google); else `unknown`, stored
+by that name, never dropped. A refused provider cache resolves by agent only and the push logs the
+refusal with its remedy. The Usage bars split by `platformOf(agent, provider)`: the agent when the
+provider is its own vendor (the subscription), else the provider.
+
+Turns stored before migration `0007_turn_provider.sql` read `unknown` until the one-off backfill runs
+the same function over them. The deploy step, in order (on a machine whose provider cache is current):
+
+```
+node scripts/dashboard/deploy.mjs deploy              # applies 0007 (turns.provider, usage_hours rebuilt by provider), then the Worker
+node scripts/dashboard/deploy.mjs provider-backfill   # once: UPDATE turns SET provider per stored (agent, model) still 'unknown'
+```
+
+The backfill reads only the distinct `(agent, model)` pairs still `unknown` and writes one UPDATE per
+resolvable pair; the `usage_hours` triggers move each row's share. A pair that resolves to `unknown`
+again is left alone, so running it twice writes nothing new. Rows written: every pre-0007 turn once.
 
 Tokens mean the same on every host: `input` uncached, `cache_read`, `cache_write`, `output`
 (reasoning included) and `reasoning` (of output). Codex's own input counts its cached part.
@@ -58,7 +83,7 @@ Tokens mean the same on every host: `input` uncached, `cache_read`, `cache_write
 - Size: about 300 rows a day per busy machine, about 50 MB a year. D1's free tier is 5 GB.
 - Budget (free tier: 100k rows written, 5M read a day). D1 counts every row a query scans, so
   no reader of the Usage tab scans `turns`: triggers roll each turn into `usage_hours` (one row
-  per UTC hour, agent, project, model and machine; `migrations/0002_usage_hours.sql`), and a
+  per UTC hour, agent, provider, project, model and machine; `migrations/0002_usage_hours.sql`, keyed by provider since `0007`), and a
   report reads only that and `session_costs` by `last_at` (the session's last turn end, sent
   with its price; before migration 0005 a report scanned all of `turns`, ~40k rows). Writes are
   billed per row and per index entry, so nothing is written that did not change: a re-sent turn,

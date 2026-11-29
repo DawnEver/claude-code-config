@@ -34,7 +34,7 @@ function parseTurn(r) {
     const clean = Object.entries(t && typeof t === 'object' ? t : {}).slice(0, 100).filter(([k, v]) => /^[\w:.-]{1,80}$/.test(k) && int(v, 1, 1e6));
     tools = clean.length ? JSON.stringify(Object.fromEntries(clean)) : null;
   } catch { tools = null; }
-  return { agent: a, session, turn, model, account: text(r.account), seat: text(r.seat, 64), project: text(r.project, 120),
+  return { agent: a, session, turn, model, provider: id(r.provider) ?? 'unknown', account: text(r.account), seat: text(r.seat, 64), project: text(r.project, 120),
     branch: text(r.branch, 200), origin: text(r.origin, 32), client: text(r.client, 64), started_at: started, ended_at: ended,
     calls: int(r.calls, 0, 1e6) ?? 0, ...counts, tools };
 }
