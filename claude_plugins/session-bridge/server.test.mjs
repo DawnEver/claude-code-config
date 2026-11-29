@@ -471,3 +471,42 @@ test('a channel whose probes find a claude above its own claude registers nested
     assert.equal(session.claudePid, 300);
   } finally { ch.link.stop(); }
 });
+
+/** A fake wake factory: records its options and lets the test play the await door. */
+function fakeWake() {
+  const made = [];
+  const wake = (o) => { const w = { ...o, stopped: false, start() { return this; }, stop() { this.stopped = true; } }; made.push(w); return w; };
+  return { made, wake };
+}
+
+test('forge events wake a main channel session as an undeclared forge message', async () => {
+  const out = [];
+  const { made, wake } = fakeWake();
+  const ch = startChannel({ write: (m) => out.push(m), session: { sessionId: 'w1', cwd: '/repo' }, probe: async () => DECLARED,
+    runtimeFile: NO_RUNTIME, ppid: 1, forgeSession: 'w1', wake });
+  try {
+    await ch.ready;
+    assert.equal(made.length, 1);
+    assert.equal(made[0].session, 'w1');
+    made[0].deliver('TASK-HEARS-ITS-FORGE-EVENTS: news: PR #9 merged');
+    made[0].refused('no such verb: await');
+    assert.deepEqual(out.map((m) => m.method), ['notifications/claude/channel', 'notifications/claude/channel']);
+    assert.deepEqual(out.map((m) => m.params.meta), [{ feed: 'forge', declared: 'false' }, { feed: 'forge', declared: 'false' }]);
+    assert.match(out[0].params.content, /PR #9 merged/);
+    assert.match(out[1].params.content, /refused[\s\S]*no such verb: await/);
+  } finally { await ch.stop(); }
+  assert.equal(made[0].stopped, true, 'stopping the channel stops its wake');
+});
+
+test('no forge wake without a native session id, nor for a nested session', async () => {
+  const { made, wake } = fakeWake();
+  const bare = startChannel({ write: () => {}, session: { sessionId: 'host-1-ab', cwd: '/repo' }, probe: async () => DECLARED,
+    runtimeFile: NO_RUNTIME, ppid: 1, forgeSession: null, wake });
+  const table = new Map([[300, { ppid: 301, cmd: 'claude.exe' }], [301, { ppid: 1, cmd: 'claude.exe' }]]);
+  const nested = startChannel({ write: () => {}, session: { sessionId: 'n2', cwd: '/repo' }, probe: async () => ({ ...DECLARED, table }),
+    runtimeFile: NO_RUNTIME, ppid: 300, forgeSession: 'n2', wake });
+  try {
+    await bare.ready; await nested.ready;
+    assert.equal(made.length, 0);
+  } finally { await bare.stop(); await nested.stop(); }
+});
