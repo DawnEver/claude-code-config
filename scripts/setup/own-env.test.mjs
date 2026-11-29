@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildOwnEnv, devLabSource } from './own-env.mjs';
+import { buildOwnEnv, devLabSource, requiresPython } from './own-env.mjs';
 import { OWN_ROOT } from '../shared/own-python.mjs';
 
 const SOURCE = 'dev-lab @ git+https://github.com/DawnEver/dev-lab.git@integrate/main';
@@ -15,7 +15,9 @@ test('setup builds its own environment through the family door, beside the live 
   let called;
   const res = buildOwnEnv({ run: (cmd, args) => { called = [cmd, ...args]; return { status: 0, stdout: '', stderr: '' }; } });
   assert.deepEqual(res, { ok: true });
-  assert.deepEqual(called, ['uv', 'run', '--no-project', '--with', SOURCE, 'python', '-m', 'dev_lab.dev.dep', '--bootstrap', OWN_ROOT]);
+  assert.deepEqual(called, ['uv', 'run', '--no-project', '--python', '>=3.14,<3.15', '--with', SOURCE, 'python', '-m', 'dev_lab.dev.dep', '--bootstrap', OWN_ROOT]);
+  // 2026-11-29: without --python uv picked 3.13 and could not resolve dev-lab (>=3.14): the root's requires-python.
+  assert.equal(called[called.indexOf('--python') + 1], requiresPython({ root: OWN_ROOT }));
   assert.ok(!called.includes('sync'), 'no in-place uv sync: nothing deletes the env a live process runs from');
 });
 

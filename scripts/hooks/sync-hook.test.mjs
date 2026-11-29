@@ -319,49 +319,38 @@ test('integration: only a dependency change asks for a venv sync', () => {
 
 
 
-// The race this order exists for: a launch starts Python from the tree while the detached update
-// runs. The venv must already hold the new dependencies by the time the tree carries new code.
-test('integration: a dependency update fills the venv before it moves the tree', async () => {
+// The live venv is never synced in place (on Windows that half-removes it, os error 5): the tree moves, then the
+// bootstrap door builds a fresh env beside it and repoints .venv, the ONE env builder.
+test('integration: a dependency update moves the tree, then bootstraps the env through the door', async () => {
   const lab = fixture();
   fs.writeFileSync(path.join(lab.a, 'uv.lock'), 'lock v2\n');
   git(lab.a, 'add', '.'); git(lab.a, 'commit', '--quiet', '-m', 'relock'); git(lab.a, 'push', '--quiet');
-  const before = git(lab.b, 'rev-parse', 'HEAD');
   const target = git(lab.a, 'rev-parse', 'HEAD');
   const calls = [];
-  const uv = (args, { cwd, env }) => calls.push({
-    args, cwd, venv: env.UV_PROJECT_ENVIRONMENT, liveHead: git(lab.b, 'rev-parse', 'HEAD'),
-    lock: fs.readFileSync(path.join(cwd, 'uv.lock'), 'utf8'),
-  });
+  const build = (opts) => { calls.push({ opts, liveHead: git(lab.b, 'rev-parse', 'HEAD') }); return { ok: true }; };
   const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
   Object.assign(process.env, tempHome());
   try {
-    assert.equal(await updateOwnDeps(lab.b, { uv, refresh: async () => null }), null);
+    assert.equal(await updateOwnDeps(lab.b, { build, refresh: async () => null }), null);
     assert.equal(fs.existsSync(venvStateFile()), false, 'a success clears the state record');
   } finally { Object.assign(process.env, saved); }
-  assert.equal(calls.length, 2);
-  const [deps, settle] = calls;
-  assert.equal(deps.liveHead, before, 'deps installed while the live tree is still the old one');
-  assert.equal(deps.lock.trim(), 'lock v2', 'from the target revision\'s lock');
-  assert.equal(deps.venv, path.join(lab.b, '.venv'), 'into the live venv');
-  assert.ok(deps.args.includes('--inexact') && deps.args.includes('--no-install-project'));
-  assert.equal(settle.liveHead, target);
-  assert.equal(settle.cwd, lab.b);
-  assert.equal(git(lab.b, 'worktree', 'list').split('\n').length, 1, 'temporary worktree removed');
+  assert.deepEqual(calls, [{ opts: { root: lab.b }, liveHead: target }], 'one bootstrap, after the tree moved');
 });
 
-test('integration: a failed dependency install leaves the tree where it was', async () => {
+test('integration: a failed bootstrap is recorded with the setup door as its remedy', async () => {
   const lab = fixture();
   fs.writeFileSync(path.join(lab.a, 'uv.lock'), 'lock v2\n');
   git(lab.a, 'add', '.'); git(lab.a, 'commit', '--quiet', '-m', 'relock'); git(lab.a, 'push', '--quiet');
-  const before = git(lab.b, 'rev-parse', 'HEAD');
-  const uv = () => { throw Object.assign(new Error('boom'), { code: 'ENOENT' }); };
+  let refreshed = false;
   const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
   Object.assign(process.env, tempHome());
   try {
-    assert.match(await updateOwnDeps(lab.b, { uv, refresh: async () => null }), /uv sync of \w+ failed \(ENOENT\)/);
-    assert.match(JSON.parse(fs.readFileSync(venvStateFile(), 'utf8')).error, /ENOENT/, 'recorded for the retry');
+    const error = await updateOwnDeps(lab.b, { build: () => ({ error: 'boom' }), refresh: async () => { refreshed = true; return null; } });
+    assert.match(error, /boom — run: node scripts\/setup\/setup\.js/);
+    assert.doesNotMatch(error, /uv sync/);
+    assert.match(JSON.parse(fs.readFileSync(venvStateFile(), 'utf8')).error, /boom/, 'recorded for the retry');
   } finally { Object.assign(process.env, saved); }
-  assert.equal(git(lab.b, 'rev-parse', 'HEAD'), before);
+  assert.equal(refreshed, false, 'the cache is refreshed only against a built env');
 });
 
 test('integration: a launch fetches both repos at once, then merges what each fetched', async () => {
