@@ -1037,7 +1037,7 @@ test('cardDetail: the pinned card names the account and its use, and the machine
   assert.deepEqual(cardDetail({ agent: 'codex', seat: null }, { accounts }), []);
   // ccds spends the DeepSeek balance, not the Claude seat of its config dir.
   const balance = { key: 'api:deepseek:default', kind: 'balance', provider: 'deepseek', label: null, error: null, balances: [{ currency: 'CNY', amount: 457.2 }] };
-  assert.deepEqual(cardDetail({ agent: 'claude', seat: 'w', provider: 'deepseek' }, { accounts: [...accounts, balance], balanceEntries: [{ provider: 'deepseek', label: null }] }),
+  assert.deepEqual(cardDetail({ agent: 'claude', seat: 'w', provider: 'deepseek' }, { accounts: [...accounts, balance] }),
     ['Account: deepseek · 457.20 CNY']);
 });
 

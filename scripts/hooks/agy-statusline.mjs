@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // scripts/hooks/agy-statusline.mjs — Antigravity's statusLine command (settings.json
 // `statusLine: {type: "command", command: "node <~/.claude/scripts>/hooks/agy-statusline.mjs"}`).
-// agy writes its status JSON to stdin on every update; this tees its `quota` into the dashboard's
-// series (quota.mjs teeAgyUsage, only on a host with a configured dashboard, as hud-hook.js for
-// Claude) and prints one line: model, context use, each pool's most-used window. Never fails the line.
+// agy writes its status JSON to stdin on every update; ai-lab's usage tool reads its `quota` pools
+// (`python -m ai_lab.usage record agy`, recorded only on a host with a configured dashboard, as hud-hook.js
+// for Claude) and this prints one line: model, context use, each pool's most-used window. Never fails the line.
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { isMain } from '../shared/is-main.mjs';
 
 /** The status line for a payload: `Claude Opus 5.5 (Low) · ctx 31% · gemini 5h 2% · claude 7d 40%`. */
@@ -41,8 +42,11 @@ async function main() {
   }
   let pools = {};
   try {
-    const { recordsQuota, teeAgyUsage, agyPools } = await import('../bridge/quota.mjs');
-    pools = recordsQuota() ? teeAgyUsage(p) : agyPools(p);
+    const [{ recordsQuota, usageArgs }, { ownPython }] = await Promise.all([import('../bridge/quota.mjs'), import('../shared/own-python.mjs')]);
+    // ai-lab reads the pools; it records them only on a host with a dashboard (the one reader of the series).
+    const r = spawnSync(ownPython(), usageArgs('record', 'agy', '--json', ...(recordsQuota() ? [] : ['--dry-run'])),
+      { input: raw, encoding: 'utf8', timeout: 5000, windowsHide: true });
+    pools = JSON.parse(r.stdout) ?? {};
   } catch { /* quota is optional */ }
   process.stdout.write(statusText(p, pools) + '\n');
 }

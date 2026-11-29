@@ -13,8 +13,10 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { claudeTranscript, codexTranscript, agyTranscript } from './transcripts.mjs';
 import { gitContext, repoNameFromUrl } from '../bridge/context.mjs';
-import { aliasOf, baseDir, readAccount } from '../shared/seats.mjs';
-import { claudeAccountKey, codexAccountKey, agyAccountKey, readAgyEmail } from '../bridge/quota.mjs';
+import { aliasOf, baseDir } from '../shared/seats.mjs';
+import { spawnSync } from 'child_process';
+import { readArgs, usageArgs } from '../bridge/quota.mjs';
+import { ownPython } from '../shared/own-python.mjs';
 import { readAgyCwds } from '../bridge/agy-adapter.mjs';
 import { codexHomes as recordedCodexHomes, codexHomeKey, codexHomeLabel, codexHomesFile } from '../shared/codex-home.mjs';
 import { localModelTest } from '../shared/local-only.mjs';
@@ -57,15 +59,27 @@ async function* walk(dir, depth, only = null) {
 }
 
 /**
+ * ai-lab's account records for `dirs` ([label, dir] Claude config dirs) and agy's login (`python -m ai_lab.usage
+ * read`): the one place an account's key is spelled. [] when the tool cannot run, so a turn's account is unknown.
+ */
+export function readUsageRecords({ machine, dirs, agyDir, python = ownPython(), run = spawnSync }) {
+  const r = run(python, usageArgs(...readArgs({ machine, dirs }), '--agy-dir', agyDir), { encoding: 'utf8', timeout: 60000, windowsHide: true });
+  try { return JSON.parse(r.stdout).records ?? []; } catch { return []; }
+}
+
+/**
  * Every transcript source of this machine: each Claude config dir (the base dir and every
  * `~/.claude-<alias>` seat dir) and each Codex home's sessions (codex-home.mjs codexHomes; its label is the row's seat). A projects dir reached twice (a seat dir
  * that links it back to the base) is read once.
  */
-export function sources(home = os.homedir(), { machine = 'host', codexHomes = recordedCodexHomes({ home, file: codexHomesFile(home) }), agyDir = path.join(home, '.gemini', 'antigravity-cli') } = {}) {
+export function sources(home = os.homedir(), { machine = 'host', codexHomes = recordedCodexHomes({ home, file: codexHomesFile(home) }), agyDir = path.join(home, '.gemini', 'antigravity-cli'),
+  records = (dirs) => readUsageRecords({ machine, dirs, agyDir }) } = {}) {
   const out = [];
   const seen = new Set();
   const dirs = [baseDir(home)];
   try { for (const e of fs.readdirSync(home)) { const d = path.join(home, e); if (aliasOf(d, home)) dirs.push(d); } } catch { /* no home */ }
+  let cached = null;
+  const held = () => (cached ??= records(dirs.map((d) => [aliasOf(d, home) ?? 'base', d])));
   for (const dir of dirs) {
     const projects = path.join(dir, 'projects');
     let real;
@@ -74,13 +88,13 @@ export function sources(home = os.homedir(), { machine = 'host', codexHomes = re
     seen.add(real);
     const seat = aliasOf(dir, home);
     out.push({ agent: 'claude', root: projects, depth: 3, seat,
-      account: () => claudeAccountKey(readAccount(dir, home), `${machine}/${seat ?? 'base'}`) });
+      account: () => held().find((r) => r.source === 'claude' && r.dirs?.[0] === dir)?.key ?? null });
   }
   for (const codexHome of codexHomes) for (const d of ['sessions', 'archived_sessions']) {
     out.push({ agent: 'codex', root: path.join(codexHome, d), depth: 4, seat: codexHomeLabel(codexHome, home),
       // A current app-server login does not prove who owned a historical rollout.
       // The verified rollout schema has no authoritative account field: keep it unknown.
-      account: () => codexAccountKey(null, `${machine}/home-${codexHomeKey(codexHome)}`) });
+      account: () => `codex:${machine}/home-${codexHomeKey(codexHome)}`.toLowerCase() });
   }
   // Antigravity: only each conversation's compact transcript.jsonl (transcript_full.jsonl repeats it untruncated).
   let metaCache = null;
@@ -89,7 +103,8 @@ export function sources(home = os.homedir(), { machine = 'host', codexHomes = re
   const agyCwds = () => (cwdsCache ??= readAgyCwds());
   out.push({
     agent: 'agy', root: path.join(agyDir, 'brain'), depth: 3, only: 'transcript.jsonl', seat: null,
-    account: () => agyAccountKey(readAgyEmail(agyDir), `${machine}/agy`),
+    // The login's key without its quota pool (`agy:<email>|<pool>`).
+    account: () => held().find((r) => r.source === 'agy')?.key.split('|')[0] ?? null,
     isSubagent: (session) => Boolean(agyMeta()[session]?.is_internal),
     cwdOf: (session) => agyCwds()[session] ?? fromWorkspaceUri(agyMeta()[session]?.summary?.WorkspaceURIs?.[0]) ?? null,
   });

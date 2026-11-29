@@ -504,7 +504,6 @@ Transport exception URLs are not logged because they can contain bot tokens.
 | `offset.json` | last `update_id` (cache) |
 | `topics.json` | session -> Topic (cache; drives re-attach and the delete sweep) |
 | `daemon.log` | Windows service log: `up`, `post`, `closed/reopened/deleted topic` lines |
-| `codex-usage.jsonl` | the Codex account's quota series, recorded on every dashboard push (`quota-series.mjs`) |
 | `channel-<pid>.log` | one per Claude channel process: start (session id and its source), ancestry, decision, connect, exit; pruned after 7 days |
 
 These files are **machine-local and contain local paths** (cwds, which include the user
@@ -668,7 +667,7 @@ same account in two Teams. Each seat is declared once, in the top-level `seats` 
 | Layer | Where | Holds |
 | --- | --- | --- |
 | base dir | `~/.claude` | code, machine files, plugin installs; plain `ccc` and the IDE extension (which ignores `CLAUDE_CONFIG_DIR`) |
-| seat dir | `~/.claude-<alias>` (`CLAUDE_CONFIG_DIR`), except for the seat the base dir's login already holds, which runs in `~/.claude` (one login, never a copied credential) | that seat's login, `.claude.json` (account, user-scope MCP), transcripts, `bridge/claude-usage.jsonl`; links `CLAUDE.md`, `settings.json`, `skills`, `output-styles`, `keybindings.json` like the base dir, and `plugins` to the base dir's |
+| seat dir | `~/.claude-<alias>` (`CLAUDE_CONFIG_DIR`), except for the seat the base dir's login already holds, which runs in `~/.claude` (one login, never a copied credential) | that seat's login, `.claude.json` (account, user-scope MCP), transcripts; links `CLAUDE.md`, `settings.json`, `skills`, `output-styles`, `keybindings.json` like the base dir, and `plugins` to the base dir's |
 
 - `setup` creates every seat dir of this machine with its links (`SEAT_LINKS`), registers the
   `session-bridge` channel in each dir's `.claude.json`, and says which seats still need a login.
