@@ -40,7 +40,6 @@ import { ClaudeAdapter } from './claude-adapter.mjs';
 import { AgyAdapter, AGY_CWD_FILE } from './agy-adapter.mjs';
 import { TopicCache } from './topic-cache.mjs';
 import { AccountReader, accountFor } from './quota.mjs';
-import { BalanceReader } from './balances.mjs';
 import { ForgeReader } from './forges.mjs';
 import { HpcReader } from './hpc.mjs';
 import { healSyncLinks } from '../setup/check-links.js';
@@ -77,9 +76,9 @@ export const cardWho = ({ agent, seat, provider }, machine) => `${agent}${seat ?
  * window use, a balance's amounts) and this machine's load. Either is left out when unknown;
  * observation-only sessions have no account (quota.mjs accountFor).
  */
-export function cardDetail(s, { accounts = [], balanceEntries = [], resources = null } = {}) {
+export function cardDetail(s, { accounts = [], resources = null } = {}) {
   const lines = [];
-  const a = accounts.find(x => x.key === accountFor(s, accounts, balanceEntries));
+  const a = accounts.find(x => x.key === accountFor(s, accounts));
   if (a?.kind === 'balance') {
     lines.push(`Account: ${[a.provider, a.label].filter(Boolean).join(' ')} · ${a.error ?? a.balances.map(x => `${x.amount.toFixed(2)} ${x.currency}`).join(' · ')}`);
   } else if (a) {
@@ -971,7 +970,7 @@ export async function main() {
   // The pinned card's account and load: the dashboard push's last reading, else a sample of its own.
   const resources = new ResourceReader();
   let lastAccounts = [], lastResources = null;
-  const cardFacts = () => ({ accounts: lastAccounts, balanceEntries: config.balances, resources: config.dashboard ? lastResources : resources.read() });
+  const cardFacts = () => ({ accounts: lastAccounts, resources: config.dashboard ? lastResources : resources.read() });
   const bridge = new Bridge({ telegram, adapters: [codex, claude, agy], config, machine, log, telegramEnabled: !!telegram, cardFacts,
     topicCacheFile: telegram ? path.join(BRIDGE_RUNTIME_DIR, 'topics.json') : null });
 
@@ -1007,10 +1006,8 @@ export async function main() {
   if (config.dashboardError) log(`dashboard: off (${config.dashboardError})`);
   if (config.hpcError) log(`hpc: off (${config.hpcError})`);
   if (config.dashboard) {
-    const accounts = new AccountReader({ machine, log, codex: () => codex.accounts(),
-      codexFallback: (home) => `${machine}/home-${codexHomeKey(home)}`,
-      codexSeriesFile: (home, account) => path.join(BRIDGE_RUNTIME_DIR, `codex-usage-${codexHomeKey(home)}-${createHash('sha256').update(account?.email ?? 'unknown').digest('hex').slice(0, 16)}.jsonl`) });
-    const balances = new BalanceReader({ entries: config.balances, log });
+    // Subscriptions and API balances alike, as ai-lab's usage tool reads them (quota.mjs).
+    const accounts = new AccountReader({ machine, log, codex: () => codex.accounts(), balances: config.balances });
     // The code forges this host can reach (Code tab): its own tokens, read every few minutes.
     const forges = new ForgeReader({ sources: config.forges, log, cursorFile: path.join(BRIDGE_RUNTIME_DIR, `forge-history-${homeKey}.json`) });
     // A dashboard edit is written to the settings file; the change check above then hands over.
@@ -1028,9 +1025,9 @@ export async function main() {
       scanner: new UsageScanner({ cursorFile: path.join(BRIDGE_RUNTIME_DIR, `usage-cursor-${homeKey}.json`),
         sources: () => usageSources(os.homedir(), { machine }) }) });
     push = new DashboardPush({ ...config.dashboard, machine, log, config: () => configSummary(config),
-      sessions: (list) => bridge.dashboardSessions().map(({ observationOnly, ...s }) => ({ ...s, account: observationOnly ? null : accountFor(s, list, config.balances) })),
+      sessions: (list) => bridge.dashboardSessions().map(({ observationOnly, ...s }) => ({ ...s, account: observationOnly ? null : accountFor(s, list) })),
       // Subscriptions and API balances alike: one list of the accounts this host can read.
-      accounts: () => (lastAccounts = [...accounts.read(), ...balances.read()]), forges,
+      accounts: () => (lastAccounts = accounts.read()), forges,
       resources: () => { const r = (lastResources = resources.read()); usage.sample(r); return r; }, onConfigChanges });
     // Alerts for the human (a failed turn) go to the dashboard bot's chat, by the gateway.
     bridge.onAlert = (a) => push.raise(a);

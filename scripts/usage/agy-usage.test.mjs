@@ -66,7 +66,7 @@ test('scanner attributes both main and subagent agy conversations to their works
   fs.writeFileSync(path.join(parentLogs, 'transcript_full.jsonl'), parentText);
   fs.writeFileSync(path.join(subLogs, 'transcript.jsonl'), SUB_TRANSCRIPT);
 
-  const agySrc = sources(root, { machine: 'm', codexHomes: [], agyDir }).find((s) => s.agent === 'agy');
+  const agySrc = sources(root, { machine: 'm', codexHomes: [], agyDir, records: () => [] }).find((s) => s.agent === 'agy');
   const sc = new UsageScanner({ cursorFile: path.join(root, 'cursor.json'), sources: () => [agySrc], project: (cwd) => `proj:${path.basename(cwd)}` });
   const r = await sc.collect();
   const parentTurns = r.turns.filter((x) => x.session === PARENT_ID);
