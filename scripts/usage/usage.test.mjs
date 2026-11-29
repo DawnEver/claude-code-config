@@ -557,7 +557,7 @@ test('usageView: every agent has its bar segment, agy included, and the scale co
 // 2026-11-21: DeepSeek served through Claude Code (ccds) or Codex (cods) hid inside those bars.
 test('platformOf: a turn spends its agent platform unless its model belongs to another provider', async () => {
   const { platformOf, PLATFORMS } = await import('../dashboard/public/shared/vocab.mjs');
-  assert.deepEqual([platformOf('claude', 'claude-opus-5-5'), platformOf('claude', 'deepseek-v4-flash'), platformOf('codex', 'deepseek-v4-pro'), platformOf('agy', 'gemini-4-carbon-low'), platformOf('codex', 'gpt-6.1-sol')],
+  assert.deepEqual([platformOf('claude', 'claude-opus-5-5'), platformOf('claude', 'deepseek-v4-flash'), platformOf('codex', 'deepseek-v4-pro'), platformOf('agy', 'gemini-4-carbon-low'), platformOf('codex', 'gpt-6.2-sol')],
     ['claude', 'deepseek', 'deepseek', 'agy', 'codex']);
   assert.deepEqual(PLATFORMS, ['claude', 'codex', 'agy', 'deepseek']);
 });

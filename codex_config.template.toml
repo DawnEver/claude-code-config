@@ -15,7 +15,6 @@ project_doc_fallback_filenames = [
     "README.md",
 ]
 
-model = "gpt-6.1-sol"
 model_reasoning_effort = "low"
 model_instructions_file = "~/.codex/system-prompt/codex-base.md"
 

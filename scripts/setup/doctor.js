@@ -30,7 +30,8 @@ import { inspectCodexHooks } from './codex-hooks.mjs';
 import { inspectAgyConfig, agyInstalled } from './agy-config.mjs';
 import { readMarketDir } from '../shared/market-dir.mjs';
 import { inspectProtectedPluginCaches, inspectPluginCacheLock } from './update-codex-plugins.mjs';
-import { withoutRetiredCodexRootKey } from './codex-config-compose.mjs';
+import { withoutRetiredCodexRootKey, rootCodexModel } from './codex-config-compose.mjs';
+import { CODEX_DEFAULT_MODEL } from '../shared/codex-model.mjs';
 import { SYNC_PAYLOAD_FILES } from '../shared/sync-dir.mjs';
 import { hooksDrift } from './settings-hooks.mjs';
 import { readMachineName, MACHINE_PATH, MACHINE_FIX_CMD } from '../shared/machine.mjs';
@@ -560,6 +561,25 @@ export function checkRetiredCodexRootKey({ configPath = path.join(codexDir, 'con
     'fix: node scripts/setup/setup.js (recompose this host config; shared payload remains unchanged)')];
 }
 
+// The default Codex model is declared once (scripts/shared/codex-model.mjs). Read-only: a
+// composed host file stating another model is stale (setup recomposes it); a synced payload
+// stating one carries a dead second statement the composition overrides.
+export function checkCodexModel({ configPath = path.join(codexDir, 'config.toml'), payloadPath = null } = {}) {
+  const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
+  const out = [];
+  const host = read(configPath);
+  const hostModel = host === null ? CODEX_DEFAULT_MODEL : rootCodexModel(host);
+  if (hostModel !== CODEX_DEFAULT_MODEL) out.push(finding('FAIL', 'codex-model',
+    `${configPath} states model ${hostModel ?? '(none)'}; the declared default is ${CODEX_DEFAULT_MODEL}`,
+    'fix: node scripts/setup/setup.js (recomposes the host config from scripts/shared/codex-model.mjs)'));
+  const payload = payloadPath && read(payloadPath);
+  const pinned = payload ? rootCodexModel(payload) : null;
+  if (pinned) out.push(finding('WARN', 'codex-model',
+    `${payloadPath} states model ${pinned}; composition overrides it with ${CODEX_DEFAULT_MODEL} (scripts/shared/codex-model.mjs)`,
+    'the line is dead: delete it from the synced payload, or change scripts/shared/codex-model.mjs to move the default'));
+  return out;
+}
+
 // The fleet's bridge config is shared, but each host needs its OWN bot (one getUpdates
 // consumer per token). A host that never got one is silently absent from Telegram.
 export function checkBridgeHost({ sharedPath = path.join(HOME, '.claude', 'claude_env_settings.json'),
@@ -782,6 +802,8 @@ export function runChecks({ syncDir = getSyncDir(), repoRoot = sourceDir, home =
     ...checkCodexShellEnv({ machine: readMachineName(path.join(home, '.claude', 'machine.json')),
       configPath: path.join(home === HOME ? codexDir : path.join(home, '.codex'), 'config.toml') }),
     ...checkRetiredCodexRootKey({ configPath: path.join(home === HOME ? codexDir : path.join(home, '.codex'), 'config.toml') }),
+    ...checkCodexModel({ configPath: path.join(home === HOME ? codexDir : path.join(home, '.codex'), 'config.toml'),
+      payloadPath: syncDir ? path.join(syncDir, 'codex_config.toml') : null }),
   ];
 }
 
