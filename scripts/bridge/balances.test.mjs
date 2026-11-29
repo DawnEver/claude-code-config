@@ -26,7 +26,7 @@ test('balances: a configured entry never vanishes: each wall it hits is its erro
   assert.equal(noKey.key, 'api:openai:default');
   assert.equal(noKey.error, 'unsupported: OpenAI exposes no balance API', 'no reader is said by name, key or not');
   const deepNoKey = await readAccount({ provider: 'deepseek' }, { cache, getKey: () => ({ error: 'no key for api.deepseek.com in the git credential store; store one: x' }) });
-  assert.match(deepNoKey.error, /^no key api-key-session@api\.deepseek\.com/);
+  assert.match(deepNoKey.error, /^no key for api\.deepseek\.com/);
   const stale = await readAccount({ provider: 'deepseek' }, { cacheError: 'provider cache p is stale: x; rerun `node scripts/setup/setup.js`', getKey });
   assert.match(stale.error, /provider cache .* stale.*setup\.js/);
   const unknown = await readAccount({ provider: 'kimi' }, { cache, getKey });
