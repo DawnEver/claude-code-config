@@ -55,3 +55,16 @@ test('doctor: a payload whose hooks differ from the template is a FAIL naming th
     assert.deepEqual(checkPayloadShape(f.dir, f.dir, ['claude_settings.json']), []);
   } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
 });
+
+test('the template deny rows are a floor: a payload missing one drifts, apply adds it and keeps its own rows', () => {
+  const tpl = { permissions: { deny: ['AskUserQuestion'] }, hooks: NEW };
+  assert.deepEqual(hooksDrift({ permissions: { deny: ['Bash(x)'] }, hooks: NEW }, tpl), ['permissions.deny'], 'PLANTED: a payload without the row');
+  assert.deepEqual(hooksDrift({ permissions: { deny: ['Bash(x)', 'AskUserQuestion'] }, hooks: NEW }, tpl), [], 'extra personal rows are not drift');
+  const f = fixture({ env: {}, permissions: { allow: ['Read'], deny: ['Bash(x)'] }, hooks: NEW });
+  try {
+    fs.writeFileSync(f.templatePath, JSON.stringify({ env: {}, ...tpl }, null, 4));
+    assert.deepEqual(applyTemplateHooks(f), { changed: true, events: ['permissions.deny'] });
+    assert.deepEqual(JSON.parse(fs.readFileSync(f.settingsPath, 'utf8')).permissions, { allow: ['Read'], deny: ['Bash(x)', 'AskUserQuestion'] });
+    assert.deepEqual(applyTemplateHooks(f), { changed: false, events: [] }, 'idempotent');
+  } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
+});

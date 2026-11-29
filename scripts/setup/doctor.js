@@ -200,8 +200,8 @@ export function checkPayloadShape(syncDir, repoRoot = sourceDir, files = SYNC_PA
       // older wiring runs scripts the repo has since moved past.
       const drifted = hooksDrift(live, template);
       if (drifted.length) {
-        out.push(finding('FAIL', 'payload-hooks-drift', `claude_settings.json hooks differ from the template: ${drifted.join(', ')}`,
-          'the template owns the hooks; apply them: node ~/.claude/scripts/setup/settings-hooks.mjs --apply'));
+        out.push(finding('FAIL', 'payload-hooks-drift', `claude_settings.json hooks or deny rows differ from the template: ${drifted.join(', ')}`,
+          'the template owns the hooks and the deny floor; apply them: node ~/.claude/scripts/setup/settings-hooks.mjs --apply'));
       }
     }
     // Only the template's shape is required: the payload is the user's own file and may
