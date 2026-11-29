@@ -639,14 +639,16 @@ export function setup(options = {}) {
     console.log(`ERR   .venv - ${env.error}`);
     counters.errors++;
   } else {
-    console.log('SYNC  .venv - cc-config own environment matches uv.lock');
+    console.log('SYNC  .venv - cc-config own environment matches uv.lock (built beside, link repointed)');
   }
 
   // The provider catalogue is ai-lab's: copy it into ~/.claude/provider-cache.json, the only
   // thing a launcher reads (scripts/shared/provider-cache.mjs). Before the codex artifacts,
   // which derive from it.
-  const cache = refreshProviderCache();
-  if (cache.error) {
+  const cache = refreshProviderCache({ env });
+  if (cache.skipped) {
+    console.log(`SKIP  provider-cache.json - ${cache.skipped}`);
+  } else if (cache.error) {
     console.log(`ERR   provider-cache.json - ${cache.error}`);
     counters.errors++;
   } else {
@@ -679,7 +681,7 @@ export function setup(options = {}) {
       ? `could not parse JSON: ${artifacts.error.message}`
       : 'not found; skipping codex artifact generation'}`);
     counters.errors++;
-  } else if (artifacts.cache !== 'ok') {
+  } else if (artifacts.cache !== 'ok' && !cache.skipped) {
     console.log(`ERR   codex artifacts - ${artifacts.cache}`);
     counters.errors++;
   } else if (artifacts.models.status === 'updated') {
