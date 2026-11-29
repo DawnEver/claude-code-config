@@ -922,6 +922,17 @@ test('accounts: a balance two hosts read is one account, the freshest, with both
   assert.deepEqual(r.alerted.size, 0, 'a balance never raises a quota alert');
 });
 
+test('accounts: a host that cannot read a balance shows its error, but never over a reading of another host', () => {
+  const r = new Registry({ hosts: ['host-a', 'host-b'], ttlMs: 60000, now: () => 5000 });
+  const read = [{ key: 'api:deepseek:default', kind: 'balance', provider: 'deepseek', at: 1.7e12, balances: [{ currency: 'CNY', amount: 10 }] }];
+  const keyless = [{ key: 'api:deepseek:default', kind: 'balance', provider: 'deepseek', at: 1.7e12 + 1000, balances: [], error: 'no key u@h in the git credential store' }];
+  r.accept('host-b', parseHostPush(push({ accounts: keyless })));
+  assert.equal(r.snapshot().accounts[0].error, 'no key u@h in the git credential store', 'alone, the error is the account');
+  r.accept('host-a', parseHostPush(push({ accounts: read })));
+  const [one] = r.snapshot().accounts;
+  assert.deepEqual([one.error, one.balances[0].amount, one.hosts], [null, 10, ['host-a', 'host-b']]);
+});
+
 test('forge leases: one host reads a source per interval; a dead host lease lapses; a host that cannot read is skipped', () => {
   let t = 1.7e12;
   const r = new Registry({ hosts: ['a', 'b'], ttlMs: 600000, now: () => t });

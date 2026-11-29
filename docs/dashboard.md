@@ -228,6 +228,8 @@ another host, is ignored. Declare it on the one host whose logins reach the clus
 Antigravity's quota is its statusLine payload's `quota` (`{<pool>-<span>: {remaining_fraction, reset_in_seconds}}`),
 teed by `scripts/hooks/agy-statusline.mjs` (agy `settings.json` `statusLine.command`) into one series per pool
 (`agy-usage-<login>-<pool>.jsonl`). Each pool is its own account, `agy:<email>|<pool>`; a session spends the freshest.
+The bridge also probes `agy -p /quota` every 10 min (`refreshAgyQuota`), finding `agy` on PATH or in its install
+dir (`locateAgy`); a probe that cannot run is a problem on every agy account, so a stale reading names its cause.
 
 Each host's `AccountReader` (`scripts/bridge/quota.mjs`) groups its Claude config dirs by
 seat, checks each login against `seats`, and computes every window's use, trend and forecast
@@ -315,11 +317,16 @@ carries Codex's own `modelProvider` (`openai` = the subscription). Its pinned ca
 
 Its key is `api:<provider>:<label|default>` (`balances.mjs balanceKey`), so every host reading it,
 whatever key it holds, reports the same account, and a host without the key still attributes
-its sessions to it. An API-key session spends its provider's unlabeled entry. Each host holding
-the key (the git credential store; `keyUsername` defaults to the provider's session username in
-the provider cache) reads it every 15 min in the background (`BalanceReader`). A provider is one
-reader in `READERS`: DeepSeek has one (`/user/balance`, per currency). Anthropic and OpenAI expose
-no balance to an API key — only spend, through an Admin key — so they read as `no balance API`.
+its sessions to it. An API-key session spends its provider's unlabeled entry. Each host reads it
+every 15 min in the background (`BalanceReader`) with the key in the git credential store
+(`keyUsername` defaults to the provider's session username in the provider cache). A configured
+entry never vanishes: what stops a read (the provider cache refused as stale, the provider not in
+it, no key on this host, an HTTP error) is the account's error, naming its remedy; the registry
+never lets a host's error replace another host's reading. A provider is one reader in `READERS`:
+DeepSeek (`/user/balance`, per currency), OpenRouter (`/api/v1/credits`, bought minus spent, USD),
+Kimi (`/v1/users/me/balance`, CNY on `.cn`, USD on `.ai`). One without a balance endpoint for an API
+key (Anthropic and OpenAI: spend only, through an Admin key; Gemini, Qwen, GLM) reads as
+`unsupported: <provider> exposes no balance API`.
 
 ## Alerts
 

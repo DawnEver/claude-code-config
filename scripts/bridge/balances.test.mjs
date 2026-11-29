@@ -21,19 +21,36 @@ test('balances: a DeepSeek balance per currency is a balance account keyed by it
   assert.ok(!JSON.stringify(a).includes('sk-test'));
 });
 
-test('balances: no key on this host is no entry; an HTTP failure or a provider without a reader is an error', async () => {
-  assert.equal(await readAccount({ provider: 'openai' }, { cache, getKey }), null);
-  assert.equal(await readAccount({ provider: 'nope' }, { cache, getKey }), null);
+test('balances: a configured entry never vanishes: each wall it hits is its error, naming its cause and its door', async () => {
+  const noKey = await readAccount({ provider: 'openai' }, { cache, getKey: () => ({ error: 'no key for api.openai.com in the git credential store; store one: x' }) });
+  assert.equal(noKey.key, 'api:openai:default');
+  assert.equal(noKey.error, 'unsupported: OpenAI exposes no balance API', 'no reader is said by name, key or not');
+  const deepNoKey = await readAccount({ provider: 'deepseek' }, { cache, getKey: () => ({ error: 'no key for api.deepseek.com in the git credential store; store one: x' }) });
+  assert.match(deepNoKey.error, /^no key api-key-session@api\.deepseek\.com/);
+  const stale = await readAccount({ provider: 'deepseek' }, { cacheError: 'provider cache p is stale: x; rerun `node scripts/setup/setup.js`', getKey });
+  assert.match(stale.error, /provider cache .* stale.*setup\.js/);
+  const unknown = await readAccount({ provider: 'kimi' }, { cache, getKey });
+  assert.match(unknown.error, /kimi is not in the provider catalogue/);
   const failed = await readAccount({ provider: 'deepseek' }, { cache, getKey, fetch: async () => ({ ok: false, status: 401 }) });
   assert.equal(failed.error, 'HTTP 401');
-  const unsupported = await readAccount({ provider: 'openai' }, { cache, getKey: () => ({ key: 'k' }) });
-  assert.equal(unsupported.error, 'no balance API');
+  for (const a of [noKey, deepNoKey, stale, unknown, failed]) assert.deepEqual([a.kind, a.balances], ['balance', []]);
+});
+
+test('balances: OpenRouter and Kimi have readers (credits left in USD; Kimi in the currency of its host)', async () => {
+  const c = { providers: { openrouter: { host: 'openrouter.ai', key_usernames: { session: 'u' } }, kimi: { host: 'api.moonshot.cn', key_usernames: { session: 'u' } } } };
+  const bodies = { 'https://openrouter.ai/api/v1/credits': { data: { total_credits: 25, total_usage: 7.5 } },
+    'https://api.moonshot.cn/v1/users/me/balance': { code: 0, data: { available_balance: 49.58, voucher_balance: 46.58, cash_balance: 3 } } };
+  const fetch = async (url) => ({ ok: true, json: async () => bodies[url] });
+  const or = await readAccount({ provider: 'openrouter' }, { cache: c, getKey: () => ({ key: 'k' }), fetch });
+  assert.deepEqual([or.error, or.balances], [null, [{ currency: 'USD', amount: 17.5 }]]);
+  const kimi = await readAccount({ provider: 'kimi' }, { cache: c, getKey: () => ({ key: 'k' }), fetch });
+  assert.deepEqual([kimi.error, kimi.balances], [null, [{ currency: 'CNY', amount: 49.58 }]]);
 });
 
 test('balances: entries validated; the reader refreshes in the background at most every interval', async () => {
   assert.deepEqual(balanceEntries([{ provider: 'deepseek', label: 'main' }, { label: 'x' }, null]), [{ provider: 'deepseek', label: 'main', keyUsername: null }]);
   let t = 0, reads = 0;
-  const r = new BalanceReader({ entries: [{ provider: 'deepseek' }], everyMs: 1000, now: () => t, readCache: () => cache,
+  const r = new BalanceReader({ entries: [{ provider: 'deepseek' }], everyMs: 1000, now: () => t, readCache: () => ({ cache }),
     readOne: async () => { reads++; return { key: 'api:deepseek:default', kind: 'balance', provider: 'deepseek', label: null, at: 1.7e12, balances: [] }; } });
   assert.deepEqual(r.read(), []);
   await r.pending;

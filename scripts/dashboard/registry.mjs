@@ -206,7 +206,8 @@ export class Registry {
 
   /**
    * An account (a subscription or an API balance) is one, not one per host: reported by several hosts it appears once,
-   * as its freshest observation (`at`, the host's sample time), with every host that runs it.
+   * as its freshest observation (`at`, the host's sample time), with every host that runs it; a
+   * reading beats an error (a host without the balance's key), whatever their ages.
    * An offline host's last report still counts: use only grows until a reset, so an old
    * reading stays a true floor, and the reader marks it by its age.
    */
@@ -239,7 +240,9 @@ export class Registry {
       for (const a of p?.accounts ?? []) {
         const held = byKey.get(a.key);
         const hosts = [...(held?.hosts ?? []), id].sort();
-        byKey.set(a.key, !held || (a.at ?? 0) > (held.at ?? 0) ? { ...a, hosts } : { ...held, hosts });
+        // A balance a host could not read (its error) never replaces another host's reading.
+        const wins = !held || (!!a.error === !!held.error ? (a.at ?? 0) > (held.at ?? 0) : !a.error);
+        byKey.set(a.key, wins ? { ...a, hosts } : { ...held, hosts });
       }
     }
     for (const [key, a] of byKey) if (a.kind !== 'balance') byKey.set(key, { ...a, banked: this.liveBanked(key) });

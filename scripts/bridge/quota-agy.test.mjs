@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { AccountReader, accountFor, quotaOf, agyPools, agyTier, readAgy, readAgyEmail, refreshAgyQuota, teeAgyUsage } from './quota.mjs';
+import { AccountReader, accountFor, quotaOf, agyPools, agyTier, readAgy, readAgyEmail, refreshAgyQuota, teeAgyUsage, locateAgy } from './quota.mjs';
 import { parseHostPush, SCHEMA_VERSION } from '../shared/dashboard-schema.mjs';
 import { statusText } from '../hooks/agy-statusline.mjs';
 import { tempDir } from '../shared/temp-dir.mjs';
@@ -125,4 +125,26 @@ test('an account lists its windows shortest first, whatever order its source sam
     sources: { seats: () => [], claude: () => [], agy: () => pools } });
   const [account] = reader.read().filter((a) => a.agent === 'agy');
   assert.deepEqual(account.windows.map((w) => w.k), ['5h', '7d']);
+});
+
+test('agy binary: PATH first, else its installer\'s own bin dir; a failed /quota probe is a problem on every agy account', async () => {
+  const exists = (f) => f === path.join('L', 'agy', 'bin', 'agy.exe');
+  assert.equal(locateAgy({ platform: 'win32', env: { PATH: 'nowhere', LOCALAPPDATA: 'L' }, exists }), path.join('L', 'agy', 'bin', 'agy.exe'));
+  assert.equal(locateAgy({ platform: 'win32', env: { PATH: 'P', LOCALAPPDATA: 'L' }, exists: (f) => f === path.join('P', 'agy.exe') || exists(f) }), path.join('P', 'agy.exe'));
+  assert.equal(locateAgy({ platform: 'linux', env: { PATH: '' }, home: 'h', exists: () => false }), null);
+  const agyDir = tmp();
+  fs.writeFileSync(path.join(agyDir, 'cli.log'), 'applyAuthResult: email=A@example.com, authMethod=consumer\n');
+  const missing = await refreshAgyQuota({ agyBin: null, agyDir, dir: tmp() });
+  assert.match(missing.error, /agy not found on PATH/);
+  const failed = await refreshAgyQuota({ agyBin: 'agy', agyDir, dir: tmp(), exec: (_c, _a, _o, cb) => cb(Object.assign(new Error('spawn agy ENOENT'), { code: 'ENOENT' })) });
+  assert.match(failed.error, /agy \/quota failed: spawn agy ENOENT/);
+  const now = 1_800_000_000_000;
+  const pools = [{ pool: 'gemini', account: { email: 'a@example.com' }, quota: { at: now, windows: { '5h': { used: 0, resetsAt: now + H, windowMs: 5 * H } }, series: [] } }];
+  const reader = new AccountReader({ machine: 'm', now: () => now, extraResets: async () => null, agyRefresh: async () => failed,
+    sources: { seats: () => [], claude: () => [], agy: () => pools } });
+  reader.read(); await reader.agyPoll.pending;
+  assert.deepEqual(reader.read().filter((a) => a.agent === 'agy').map((a) => a.problems), [[failed.error]]);
+  reader.agyRefresh = async () => ({}); reader.agyPoll.at = -Infinity;
+  reader.read(); await reader.agyPoll.pending;
+  assert.deepEqual(reader.read().filter((a) => a.agent === 'agy').map((a) => a.problems), [[]], 'a probe that succeeds clears it');
 });

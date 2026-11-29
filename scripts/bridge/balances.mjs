@@ -3,9 +3,10 @@
 // A balance account is a provider plus the credential it is read with: declared in the shared
 // settings as `bridge.balances: [{provider, label?, keyUsername?}]`, never with a key. The key is
 // the provider's session key from the git credential store (scripts/shared/credential-key.mjs),
-// its host from ai-lab's provider cache; a host without the key reports nothing for it.
-// Each provider is one reader below: (key) -> {balances: [{currency, amount}]}. A provider with
-// no balance endpoint has no reader yet and is reported as unsupported.
+// its host from ai-lab's provider cache. A configured entry never vanishes: a wall it hits (the
+// cache refused, the provider not in it, no key on this host, the read failing) is its error,
+// naming the cause and the remedy. Each provider is one reader below:
+// (key) -> {balances: [{currency, amount}]}; a provider with no balance endpoint is "unsupported".
 
 import { fetchKey, sessionUsername } from '../shared/credential-key.mjs';
 import { readProviderCache } from '../shared/provider-cache.mjs';
@@ -25,7 +26,22 @@ const READERS = {
     return { balances: (body.balance_infos ?? []).map((b) => ({ currency: String(b.currency), amount: Number(b.total_balance) }))
       .filter((b) => Number.isFinite(b.amount)) };
   },
+  // https://openrouter.ai/docs/api-reference/get-credits: credits bought and spent, in USD.
+  async openrouter({ key, host, fetch }) {
+    const { data } = await json(await fetch(`https://${host}/api/v1/credits`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(TIMEOUT_MS) }));
+    const amount = Number(data?.total_credits) - Number(data?.total_usage);
+    return { balances: Number.isFinite(amount) ? [{ currency: 'USD', amount }] : [] };
+  },
+  // https://platform.moonshot.cn/docs/api/balance: the .cn platform bills in CNY, the .ai one in USD.
+  async kimi({ key, host, fetch }) {
+    const { data } = await json(await fetch(`https://${host}/v1/users/me/balance`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(TIMEOUT_MS) }));
+    const amount = Number(data?.available_balance);
+    return { balances: Number.isFinite(amount) ? [{ currency: host.endsWith('.cn') ? 'CNY' : 'USD', amount }] : [] };
+  },
 };
+
+/** Providers known to expose no balance to an API key (Anthropic, OpenAI: spend only, via an Admin key). */
+const PROVIDER_NAMES = { anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Gemini', qwen: 'Qwen', glm: 'GLM', ollama: 'Ollama' };
 
 /**
  * A balance account's identity is its configured entry (provider + label), the one place the
@@ -47,20 +63,25 @@ export function balanceEntries(raw) {
       keyUsername: typeof e.keyUsername === 'string' ? e.keyUsername : null }));
 }
 
-/** One entry -> its dashboard account (kind 'balance'), or null when this host holds no key for it. */
-export async function readAccount(entry, { cache, getKey = fetchKey, fetch = globalThis.fetch, now = Date.now } = {}) {
-  const row = cache?.providers?.[entry.provider];
-  if (!row?.host) return null;
-  const username = entry.keyUsername ?? sessionUsername(entry.provider, row).username;
-  const got = username ? getKey({ host: row.host, username }) : { error: 'no key username' };
-  if (got.error) return null;
-  const base = { key: balanceKey(entry), kind: 'balance', provider: entry.provider, label: entry.label, at: now() };
+/**
+ * One entry -> its dashboard account (kind 'balance'). Never null: what stops the read is the
+ * account's error. `cacheError` is the provider cache's refusal (readProviderCache), remedy included.
+ */
+export async function readAccount(entry, { cache, cacheError = null, getKey = fetchKey, fetch = globalThis.fetch, now = Date.now } = {}) {
+  const base = { key: balanceKey(entry), kind: 'balance', provider: entry.provider, label: entry.label ?? null, at: now() };
+  const fail = (error) => ({ ...base, balances: [], error: String(error).slice(0, 200) });
   const reader = READERS[entry.provider];
-  if (!reader) return { ...base, balances: [], error: 'no balance API' };
+  if (!reader) return fail(`unsupported: ${PROVIDER_NAMES[entry.provider] ?? entry.provider} exposes no balance API`);
+  if (!cache) return fail(cacheError ?? 'no provider cache');
+  const row = cache.providers?.[entry.provider];
+  if (!row?.host) return fail(`${entry.provider} is not in the provider catalogue (ai-lab providers.toml)`);
+  const username = entry.keyUsername ?? sessionUsername(entry.provider, row).username;
+  const got = username ? getKey({ host: row.host, username }) : { error: `no key username for ${entry.provider} in the provider catalogue` };
+  if (got.error) return fail(got.error);
   try {
     const { balances } = await reader({ key: got.key, host: row.host, fetch });
     return { ...base, balances: balances.sort((a, b) => a.currency.localeCompare(b.currency)), error: null };
-  } catch (e) { return { ...base, balances: [], error: String(e.message ?? e).slice(0, 200) }; }
+  } catch (e) { return fail(e.message ?? e); }
 }
 
 /**
@@ -68,7 +89,7 @@ export async function readAccount(entry, { cache, getKey = fetchKey, fetch = glo
  * synchronous for the dashboard push and returns the last completed reading.
  */
 export class BalanceReader {
-  constructor({ entries = [], everyMs = 15 * 60000, log = () => {}, now = Date.now, readCache = () => readProviderCache().cache, readOne = readAccount }) {
+  constructor({ entries = [], everyMs = 15 * 60000, log = () => {}, now = Date.now, readCache = () => readProviderCache(), readOne = readAccount }) {
     Object.assign(this, { entries, everyMs, log, now, readCache, readOne });
     this.last = [];
     this.at = -Infinity;
@@ -84,8 +105,7 @@ export class BalanceReader {
   }
 
   async refresh() {
-    const cache = this.readCache();
-    const got = await Promise.all(this.entries.map((e) => this.readOne(e, { cache })));
-    this.last = got.filter(Boolean);
+    const { cache = null, error: cacheError = null } = this.readCache();
+    this.last = await Promise.all(this.entries.map((e) => this.readOne(e, { cache, cacheError })));
   }
 }
