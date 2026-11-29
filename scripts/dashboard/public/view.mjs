@@ -260,7 +260,7 @@ export function windowLabel(w, stale, unit = 'left', lang = 'en') {
 /** A window's use as the reader chose to see it: what is left (default) or what is used. The one place the unit is applied. */
 export const amount = (used, unit = 'left') => Math.round(unit === 'left' ? Math.max(0, 100 - used) : Math.min(100, used));
 
-const PROVIDER_NAMES = { deepseek: 'DeepSeek', anthropic: 'Anthropic', openai: 'OpenAI', openrouter: 'OpenRouter' };
+const PROVIDER_NAMES = { deepseek: 'DeepSeek', anthropic: 'Anthropic', openai: 'OpenAI', openrouter: 'OpenRouter', kimi: 'Kimi', qwen: 'Qwen', gemini: 'Gemini', glm: 'GLM' };
 /** An API platform's display name ('deepseek' -> 'DeepSeek'). */
 export const providerName = (p) => PROVIDER_NAMES[p] ?? p;
 const CURRENCY = { USD: '$', CNY: '¥', EUR: '€', GBP: '£' };

@@ -211,7 +211,7 @@ function claudeGroups(dirs, seats, machine) {
  * label (null for the base home) becomes an alias of its account, so a session finds it by its
  * home as a Claude session finds its seat; two homes on one login merge into one account.
  */
-export function accountModels({ machine, seats, claude = [], codex = [], agy = [], agyEmail = null, extra = null, now }) {
+export function accountModels({ machine, seats, claude = [], codex = [], agy = [], agyEmail = null, agyProblem = null, extra = null, now }) {
   const scheduled = (s) => (s ? { at: s.at ?? null, url: s.url ?? null } : null);
   const out = [];
   for (const g of claudeGroups(claude, seats, machine)) {
@@ -245,11 +245,11 @@ export function accountModels({ machine, seats, claude = [], codex = [], agy = [
   if (liveAgy.length) {
     liveAgy.forEach((p, i) => {
       out.push({ key: `agy:${(p.account?.email ?? machine).toLowerCase()}|${p.pool}`, agent: 'agy', label: p.pool, email: p.account?.email ?? null,
-        aliases: i === 0 ? [null] : [], detail: p.detail ?? null, problems: [], at: p.quota.at, windows: windowModels(p.quota, now), resetCredits: null, extraReset: null });
+        aliases: i === 0 ? [null] : [], detail: p.detail ?? null, problems: agyProblem ? [agyProblem] : [], at: p.quota.at, windows: windowModels(p.quota, now), resetCredits: null, extraReset: null });
     });
   } else if (agyEmail) {
     out.push({ key: `agy:${agyEmail.toLowerCase()}`, agent: 'agy', label: null, email: agyEmail,
-      aliases: [null], detail: null, problems: [], at: null, windows: [], resetCredits: null, extraReset: null });
+      aliases: [null], detail: null, problems: agyProblem ? [agyProblem] : [], at: null, windows: [], resetCredits: null, extraReset: null });
   }
   return out;
 }
@@ -284,7 +284,7 @@ export class AccountReader {
     Object.assign(this, { machine, codex, codexSeriesFile, codexFallback, now, extraResets, extraEveryMs, agyEveryMs, sources });
     this.agyRefresh = agyRefresh !== undefined ? agyRefresh : (defaultSources ? () => refreshAgyQuota({ now: this.now }) : null);
     this.extra = { at: -Infinity, value: null, pending: null };
-    this.agyPoll = { at: -Infinity, pending: null };
+    this.agyPoll = { at: -Infinity, pending: null, error: null };
   }
 
   /** Synchronous for the push: the extra-reset and agy `/quota` fetches refresh in the background. */
@@ -295,7 +295,7 @@ export class AccountReader {
         .finally(() => { this.extra.at = this.now(); this.extra.pending = null; });
     }
     if (this.agyRefresh && now - this.agyPoll.at >= this.agyEveryMs && !this.agyPoll.pending) {
-      this.agyPoll.pending = this.agyRefresh().catch(() => {})
+      this.agyPoll.pending = this.agyRefresh().then((r) => { this.agyPoll.error = r?.error ?? null; }, (e) => { this.agyPoll.error = `agy /quota failed: ${e.message}`; })
         .finally(() => { this.agyPoll.at = this.now(); this.agyPoll.pending = null; });
     }
     const codex = this.codex().map(({ home, label, quota: cx, account }) => {
@@ -307,7 +307,7 @@ export class AccountReader {
     const seats = this.sources.seats();
     const agyList = this.sources.agy?.() ?? [];
     const agyEmail = agyList.length ? null : (this.sources.agyEmail?.() ?? null);
-    return accountModels({ machine: this.machine, seats, codex, claude: this.sources.claude(seats, this.machine), agy: agyList, agyEmail, extra: this.extra.value, now });
+    return accountModels({ machine: this.machine, seats, codex, claude: this.sources.claude(seats, this.machine), agy: agyList, agyEmail, agyProblem: this.agyPoll.error, extra: this.extra.value, now });
   }
 }
 
@@ -446,8 +446,21 @@ export function teeAgyUsage(payload, { email = null, dir = BRIDGE_RUNTIME_DIR, n
  * `total_tokens: 0`, returns `command.data.groups[*].buckets[*]`. Refreshes the dashboard series
  * in the background so `gemini` and `claude-gpt` windows are populated even while no TUI renders.
  */
+/**
+ * The agy binary: on PATH, else where its installer puts it (%LOCALAPPDATA%\agy\bin on Windows,
+ * ~/.local/bin elsewhere) -- a daemon started before that dir joined PATH still finds it. Null: none.
+ */
+export function locateAgy({ platform = process.platform, env = process.env, home = os.homedir(), exists = fs.existsSync } = {}) {
+  const names = platform === 'win32' ? ['agy.exe', 'agy.cmd'] : ['agy'];
+  const dirs = [...String(env.PATH ?? env.Path ?? '').split(path.delimiter).filter(Boolean),
+    platform === 'win32' ? env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'agy', 'bin') : path.join(home, '.local', 'bin')].filter(Boolean);
+  for (const d of dirs) for (const n of names) if (exists(path.join(d, n))) return path.join(d, n);
+  return null;
+}
+
+/** Resolves to the pools read, or `{error}` naming why the probe failed (shown as a problem on the agy accounts). */
 export function refreshAgyQuota({
-  agyBin = 'agy',
+  agyBin = locateAgy(),
   agyDir = AGY_DIR,
   dir = BRIDGE_RUNTIME_DIR,
   now = Date.now,
@@ -456,16 +469,17 @@ export function refreshAgyQuota({
   if (!fs.existsSync(agyDir)) return Promise.resolve({});
   const email = readAgyEmail(agyDir, { runtimeDir: dir });
   if (!email) return Promise.resolve({});
+  if (!agyBin) return Promise.resolve({ error: 'agy not found on PATH nor in its install dir: the /quota probe cannot run, so agy quota goes stale' });
   return new Promise((resolve) => {
     const [cmd, args] = process.platform === 'win32' && /\.cmd$/i.test(agyBin)
       ? ['cmd.exe', ['/d', '/s', '/c', `${agyBin} -p /quota --output-format json`]]
       : [agyBin, ['-p', '/quota', '--output-format', 'json']];
     exec(cmd, args, { timeout: 20000, windowsHide: true, env: { ...process.env, CC_CONFIG_AGY_SMOKE: '1', CC_CONFIG_AGY_QUOTA_POLL: '1' } }, (err, stdout) => {
-      if (err || !stdout) return resolve({});
+      if (err) return resolve({ error: `agy /quota failed: ${String(err.message ?? err).split('\n')[0].slice(0, 160)}` });
       try {
         const parsed = JSON.parse(String(stdout).trim());
         resolve(teeAgyUsage(parsed, { email, dir, now: now() }));
-      } catch { resolve({}); }
+      } catch { resolve({ error: 'agy /quota printed no JSON' }); }
     });
   });
 }
