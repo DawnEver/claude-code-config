@@ -11,6 +11,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { SETUP_REMEDY } from './provider-cache.mjs';
 import { ownPython } from './own-python.mjs';
+import { buildOwnEnv } from '../setup/own-env.mjs';
 
 export const SESSION_MODULE = 'ai_lab.session';
 const AGENTS = new Set(['claude', 'codex', 'agy']);
@@ -28,13 +29,6 @@ function importProbe(python, run = spawnSync) {
 function venvProject(python) {
   const project = dirname(dirname(dirname(python)));
   return existsSync(join(project, 'pyproject.toml')) && existsSync(join(project, 'uv.lock')) ? project : null;
-}
-
-/** Bring the venv up to the tree's lock; `--inexact` leaves what a concurrent session may still import. */
-function uvSync(project, run = spawnSync) {
-  const res = run('uv', ['sync', '--frozen', '--quiet', '--inexact'],
-    { cwd: project, stdio: 'ignore', windowsHide: true, timeout: 600000 });
-  return !res.error && res.status === 0;
 }
 
 const stat = (p) => { try { const s = statSync(p); return `${s.size}:${s.mtimeMs}`; } catch { return '-'; } };
@@ -64,20 +58,21 @@ const writeVerified = (file, fp) => { try { mkdirSync(dirname(file), { recursive
 /**
  * Whatever moved this checkout -- the startup pull, a manual pull, a relock -- its environment must import what
  * its lock pins. A launch whose fingerprint matches the last verified one skips the ~0.4 s import;
- * otherwise a failed import from a uv project's venv is answered by syncing that venv to the tree's lock and
- * probing again; `log` reports the repair.
+ * otherwise a failed import from a uv project's venv is answered by rebuilding it through the bootstrap door
+ * (buildOwnEnv: a fresh env beside the live one, never an in-place sync) and probing again; `log` reports the repair.
  * @returns {{ok: true} | {ok: false, why: string}}
  */
 export function ensureImportable(python, {
-  probe = importProbe, project = venvProject, sync = uvSync, log = () => {}, verified = VERIFIED_FILE,
+  probe = importProbe, project = venvProject, build = buildOwnEnv, log = () => {}, verified = VERIFIED_FILE,
 } = {}) {
   const dir = project(python);
   const fp = venvFingerprint(python, dir);
   if (verified && readVerified(verified) === fp) return { ok: true };
   let result = probe(python);
   if (!result.ok && dir) {
-    log(`cc-config's environment cannot import ${SESSION_MODULE} (${result.why}); syncing it to the lock`);
-    result = sync(dir) ? probe(python) : { ok: false, why: `${result.why}; uv sync in ${dir} failed` };
+    log(`cc-config's environment cannot import ${SESSION_MODULE} (${result.why}); rebuilding it through the bootstrap door`);
+    const built = build({ root: dir });
+    result = built.error ? { ok: false, why: `${result.why}; env bootstrap in ${dir} failed: ${built.error}` } : probe(python);
   }
   if (result.ok && verified) writeVerified(verified, venvFingerprint(python, dir));
   return result;
@@ -85,7 +80,7 @@ export function ensureImportable(python, {
 
 /**
  * The spawn of `agent` with `args`: `{ command, args }` through the session launcher, else -- cc-config's own
- * environment cannot import the module even after a sync -- the agent itself with a `notice` naming the remedy.
+ * environment cannot import the module even after a rebuild -- the agent itself with a `notice` naming the remedy.
  * The session id is an addition to a launch, never its precondition: a broken environment costs the LAB_SESSION,
  * not the session.
  */

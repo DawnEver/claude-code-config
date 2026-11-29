@@ -55,23 +55,24 @@ test('cc.js and codex.js spawn through sessionSpawn; no file spawns claude or co
 });
 
 // The 2026-11-07 incident: the tree moved to code needing a newer lab_commons while the venv still held the old
-// one, and the launch died in a traceback. Whoever moved the tree, the launch syncs the venv before trusting it.
-test('a venv behind its tree is synced to the lock before the launch, then probed again', () => {
+// one, and the launch died in a traceback. Whoever moved the tree, the launch rebuilds the env (bootstrap door,
+// never an in-place sync of the live venv) before trusting it.
+test('a venv behind its tree is rebuilt through the bootstrap door before the launch, then probed again', () => {
   const probes = [{ ok: false, why: "ModuleNotFoundError: No module named 'lab_commons.config'" }, { ok: true }];
   const synced = [], logs = [];
   const ready = ensureImportable(python, { verified: null,
-    probe: () => probes.shift(), project: () => 'proj', sync: (dir) => { synced.push(dir); return true; }, log: (m) => logs.push(m),
+    probe: () => probes.shift(), project: () => 'proj', build: ({ root }) => { synced.push(root); return { ok: true }; }, log: (m) => logs.push(m),
   });
   assert.deepEqual([ready, synced], [{ ok: true }, ['proj']]);
-  assert.match(logs[0], /lab_commons.config.*syncing it to the lock/);
+  assert.match(logs[0], /lab_commons.config.*rebuilding it through the bootstrap door/);
 });
 
-test('an importable venv is not synced; a non-uv interpreter or a failed sync reports why', () => {
-  const never = () => { throw new Error('must not sync'); };
-  assert.deepEqual(ensureImportable(python, { verified: null, probe: () => ({ ok: true }), sync: never }), { ok: true });
+test('an importable venv is not rebuilt; a non-uv interpreter or a failed build reports why', () => {
+  const never = () => { throw new Error('must not build'); };
+  assert.deepEqual(ensureImportable(python, { verified: null, probe: () => ({ ok: true }), build: never }), { ok: true });
   const bad = { ok: false, why: 'boom' };
-  assert.deepEqual(ensureImportable(python, { verified: null, probe: () => bad, project: () => null, sync: never }), bad);
-  assert.match(ensureImportable(python, { verified: null, probe: () => bad, project: () => 'proj', sync: () => false }).why, /boom; uv sync in proj failed/);
+  assert.deepEqual(ensureImportable(python, { verified: null, probe: () => bad, project: () => null, build: never }), bad);
+  assert.match(ensureImportable(python, { verified: null, probe: () => bad, project: () => 'proj', build: () => ({ error: 'no uv' }) }).why, /boom; env bootstrap in proj failed: no uv/);
 });
 
 test('a launch whose lock and HEAD are unchanged since a verified one skips the import', () => {
@@ -82,7 +83,7 @@ test('a launch whose lock and HEAD are unchanged since a verified one skips the 
   writeFileSync(join(dir, 'uv.lock'), 'v1');
   const verified = join(dir, 'verified');
   let probes = 0;
-  const opts = { verified, project: () => dir, probe: () => { probes += 1; return { ok: true }; }, sync: () => false };
+  const opts = { verified, project: () => dir, probe: () => { probes += 1; return { ok: true }; }, build: () => ({ error: 'x' }) };
   ensureImportable(python, opts); ensureImportable(python, opts);
   assert.equal(probes, 1, 'the second launch trusts the fingerprint');
   writeFileSync(join(dir, 'uv.lock'), 'v2 longer');

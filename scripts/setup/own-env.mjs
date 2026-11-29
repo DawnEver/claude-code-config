@@ -19,11 +19,19 @@ export function devLabSource({ root = OWN_ROOT } = {}) {
   return `dev-lab @ git+${m[1]}@${m[2]}`;
 }
 
+/** The interpreter request, `[project] requires-python` of <root>/pyproject.toml: without it uv may pick a Python
+ * dev-lab cannot resolve on. */
+export function requiresPython({ root = OWN_ROOT } = {}) {
+  const m = fs.readFileSync(path.join(root, 'pyproject.toml'), 'utf8').match(/^requires-python\s*=\s*"([^"]+)"/m);
+  if (!m) throw new Error(`${root}/pyproject.toml declares no [project] requires-python`);
+  return m[1];
+}
+
 /** Bootstrap this checkout's env via dev-lab's door. @returns {{ok: true} | {error: string}} */
 export function buildOwnEnv({ root = OWN_ROOT, run = spawnSync } = {}) {
-  let source;
-  try { source = devLabSource({ root }); } catch (err) { return { error: err.message }; }
-  const args = ['run', '--no-project', '--with', source, 'python', '-m', 'dev_lab.dev.dep', '--bootstrap', root];
+  let source, python;
+  try { source = devLabSource({ root }); python = requiresPython({ root }); } catch (err) { return { error: err.message }; }
+  const args = ['run', '--no-project', '--python', python, '--with', source, 'python', '-m', 'dev_lab.dev.dep', '--bootstrap', root];
   const res = run('uv', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   if (res.error?.code === 'ENOENT') return { error: 'uv is not installed (https://docs.astral.sh/uv/); cc-config builds its own environment with it' };
   if (res.error) return { error: `uv run failed: ${res.error.message}` };
