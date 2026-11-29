@@ -69,6 +69,22 @@ These are small, hand-edited, rarely written concurrently, and contain no `.git`
 locks, and no atomic-rename storms. This is a workload a file-sync daemon actually
 handles correctly. **This is the only thing the cloud folder is responsible for.**
 
+**An agent changes `claude_env_settings.json` through one door**, and only on the user's explicit
+request -- the file is live shared state, with the user's other machines saving into it:
+
+```
+node scripts/settings/settings.mjs get <dotted.path>                          # secret-looking keys print <redacted>
+node scripts/settings/settings.mjs set <dotted.path> <json>
+node scripts/settings/settings.mjs add <dotted.path> <json>                   # append to a list if absent
+node scripts/settings/settings.mjs remove <dotted.path> <json>                # from a list
+node scripts/settings/settings.mjs replace <dotted.path> <old-json> <new-json>
+```
+
+It resolves the file as every reader does (`ENV_SETTINGS_PATH`, `scripts/shared/config.mjs`),
+writes the link's real target atomically (temp file + rename in its directory), keeps 2-space JSON
+and every other key, and refuses -- naming the cause -- a non-JSON value, an absent path for
+`remove`/`replace`, or a file that changed between its read and its write.
+
 **The payload has one name on disk: the sync-dir file.** Nothing is hard-linked into the
 checkout. Setup used to hard-link every payload file to the repo root (10-23, `25f104f`), and on
 2026-11-08 that mirror cost both OneDrive names of `claude_settings.json` and
