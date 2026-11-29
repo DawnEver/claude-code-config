@@ -20,6 +20,7 @@ import { ownPython } from '../shared/own-python.mjs';
 import { readAgyCwds } from '../bridge/agy-adapter.mjs';
 import { codexHomes as recordedCodexHomes, codexHomeKey, codexHomeLabel, codexHomesFile } from '../shared/codex-home.mjs';
 import { localModelTest } from '../shared/local-only.mjs';
+import { providerResolver } from '../shared/turn-provider.mjs';
 
 const yieldNow = () => new Promise((r) => setImmediate(r));
 
@@ -116,8 +117,8 @@ export class UsageScanner {
    * @param {{cursorFile: string, sources: () => Array, project?: (cwd) => string|null}} o
    *   project: a working tree's project name; cached per cwd in the cursor (a git call each).
    */
-  constructor({ cursorFile, sources: list, project = (cwd) => gitContext(cwd, { branch: '-' }).project, isLocalModel = null }) {
-    Object.assign(this, { cursorFile, sources: list, project, isLocalModel });
+  constructor({ cursorFile, sources: list, project = (cwd) => gitContext(cwd, { branch: '-' }).project, isLocalModel = null, providers = null }) {
+    Object.assign(this, { cursorFile, sources: list, project, isLocalModel, providers });
     try { this.cursor = JSON.parse(fs.readFileSync(cursorFile, 'utf8')); } catch { this.cursor = {}; }
     this.cursor.files ??= {};
     this.cursor.projects ??= {};
@@ -139,13 +140,16 @@ export class UsageScanner {
   }
 
   /**
-   * What is new, up to about `limit` rows (whole files): {turns, costs, commit}. `commit()`
+   * What is new, up to about `limit` rows (whole files): {turns, costs, commit, catalogueError}; each turn
+   * carries its provider (turn-provider.mjs; `catalogueError` names a refused catalogue, then models resolve
+   * to their agent's vendor). `commit()`
    * records it as sent: call it once the store accepted all of it. Files the host deleted are
    * forgotten on commit.
    */
   async collect({ limit = 2000 } = {}) {
     // Read per collect: the daemon outlives a catalogue change.
     const isLocalModel = this.isLocalModel ?? localModelTest();
+    const providerOf = this.providers ?? providerResolver();
     const turns = [];
     const costs = [];
     const pending = {};
@@ -184,7 +188,7 @@ export class UsageScanner {
         for (const r of t.turns.slice(Math.max(0, (was?.sent ?? 0) - 1))) {
           const { cwd: rowCwd, ...row } = r;
           const cwd = rowCwd ?? sessionCwd;
-          const outRow = { ...row, agent: src.agent, session: t.session, account, seat: src.seat, project: this.projectOf(cwd, t.repositoryUrl) };
+          const outRow = { ...row, agent: src.agent, provider: providerOf({ agent: src.agent, model: row.model, native: t.provider }), session: t.session, account, seat: src.seat, project: this.projectOf(cwd, t.repositoryUrl) };
           turns.push(outRow);
           if (!outRow.project && src.agent === 'agy') deferredAgyProject.push({ row: outRow, session: t.session, parent: t.subagentParent });
         }
@@ -198,7 +202,7 @@ export class UsageScanner {
       if (resolvedCwd) d.row.project = this.projectOf(resolvedCwd, null);
     }
     return {
-      turns, costs, more: full,
+      turns, costs, more: full, catalogueError: providerOf.error ?? null,
       commit: () => {
         Object.assign(this.cursor.files, pending);
         // Only a full walk saw every file: a cut-short one must not forget the rest.

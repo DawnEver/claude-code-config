@@ -94,7 +94,7 @@ export function claudeTranscript(text, { subagent = false } = {}) {
 }
 
 /**
- * A Codex rollout (`~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`) -> {session, project?, turns}.
+ * A Codex rollout (`~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`) -> {session, repositoryUrl, provider, turns}.
  * Per call usage is `token_usage_record` (by turn id); an older rollout without it falls back to
  * each `token_count` event's `last_token_usage`, counted when the running total moves.
  */
@@ -119,7 +119,7 @@ export function codexTranscript(text) {
     if (e.type === 'session_meta') {
       session ??= p.id ?? p.session_id ?? null;
       meta = { cwd: p.cwd ?? null, client: [p.originator, p.source].filter(Boolean).join('/') || null,
-        branch: p.git?.branch ?? null, repositoryUrl: p.git?.repository_url ?? null };
+        branch: p.git?.branch ?? null, repositoryUrl: p.git?.repository_url ?? null, provider: p.model_provider ?? null };
       continue;
     }
     if (at === null) continue;
@@ -156,7 +156,8 @@ export function codexTranscript(text) {
     for (const c of t.calls) c.model = t.model ?? 'unknown';
     return rowsOf(t);
   });
-  return { session, repositoryUrl: meta.repositoryUrl ?? null, turns: rows, costs: [] };
+  // `provider`: the [model_providers.<name>] the rollout ran on ('openai' = the subscription).
+  return { session, repositoryUrl: meta.repositoryUrl ?? null, provider: meta.provider ?? null, turns: rows, costs: [] };
 }
 
 /**
