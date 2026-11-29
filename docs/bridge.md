@@ -204,7 +204,7 @@ token in `runtime.json`):
   PostToolUse) mirrors every prompt and the
   turn's final assistant text with a one-shot `mirror` call, so output does not depend on
   the model calling `reply`; the other events are cheap state edges (`activity`,
-  see Session status), and `PreToolUse(AskUserQuestion)` is a `question` call (see Questions).
+  see Session status). A Claude session never asks through `AskUserQuestion` (see Questions).
   `SessionEnd` is not wired: it also fires on an in-process `/clear` or `/resume`, and
   treating it as the end once unregistered a live channel, so a resumed session's turns
   were all dropped (2026-10-08).
@@ -264,9 +264,8 @@ token in `runtime.json`):
   not shown, but the answer it triggers is — a background task's or subagent's result
   reaches the Topic. Recognition lives in `isEnvelope` (`claude-adapter.mjs`).
 - What a Notification waits for ("Claude needs your permission to use Bash") is posted with
-  a nudge, unless a channel permission request already posted it with buttons. An
-  AskUserQuestion answered in the terminal is posted as `answered locally: Q -> A`.
-- A prompt, final, answer, notice or task fact the daemon did not take is spooled; see
+  a nudge, unless a channel permission request already posted it with buttons.
+- A prompt, final, notice or task fact the daemon did not take is spooled; see
   [The spool](#the-spool). Answers are mirrored like prompts: anything typed into the
   session reaches its Topic.
 - No `/interrupt` (use Esc locally).
@@ -447,7 +446,7 @@ no second hook-based approval authority is installed.
 
 ## Questions
 
-A question the session asks the user is relayed for both hosts. It is not an approval:
+A Codex or Antigravity question to the user is relayed as below. It is not an approval:
 it needs no `approvalsFromTelegram` opt-in, but buttons and text answers still count only
 from `allowedUserIds` on the exact delivered message (random reference per question, same
 chat/Topic/message checks as approvals). Each question is one message with one button per
@@ -456,26 +455,23 @@ option; a question that takes free text (`isOther`, or no options) says
 instead of becoming a prompt (`/status` and `/interrupt` still work). A multi-question
 request is answered once every question has an answer. A secret (`isSecret`) question is
 never answerable from Telegram: the request is posted as `answer locally` without controls.
-A multi-select Claude question takes one tapped option, or a comma-separated text reply.
 
 - **Codex**: `item/tool/requestUserInput` (`{threadId, questions[{id, header, question,
   isOther, isSecret, options}]}`) is answered with `{answers: {<id>: {answers: [..]}}}`. The
   TUI shows the same question at the same time: **first answer wins** (a race). When the
   TUI answers first, `serverRequest/resolved` withdraws the Telegram controls (a late press
   reads `control inactive`). Status reads Needs input (`waitingOnUserInput`).
-- **Claude**: `AskUserQuestion` fires `PreToolUse` before its dialog. The hook calls the
-  adapter's `question` method. If the turn was started from Telegram (an inject, or a
-  UserPromptSubmit carrying a `<channel>`-wrapped prompt; a locally typed prompt clears it),
-  the adapter posts it there with buttons and answers `{posted: true}` at once; the hook
-  denies the terminal dialog (`permissionDecision: deny`, its reason telling the model the
-  question went to Telegram and to end its turn). The tapped answer reaches the session as
-  its next message (`Answer from Telegram to the question you asked:` + `Q -> A` lines; a
-  session without a channel gets it at its next Stop); a post Telegram refused sends the
-  session `ask it again in plain text`. No hook waits for a human: it used to hold the call
-  up to 10 minutes for the answer, which no hook under the 5 s rule (D24) can. On hook
-  failure or no bridge it prints nothing and the dialog appears locally. In a locally typed
-  turn the question is posted as information (`answer locally`, no buttons) and the hook
-  returns at once.
+- **Claude**: never asks through a dialog (user ruling 2026-11-29, "A + B"). The dialog
+  blocks a session at its terminal, and with several sessions per workstation driven over
+  Telegram and the dashboard nobody waits there: a question belongs in the reply text, which
+  the bridge mirrors like any final, and the answer arrives as the next message. A turn that
+  ends with a question reads Idle, with the usual waiting notice. Two layers hold it:
+  `scripts/hooks/no-ask-hook.js`, the first `PreToolUse` step of `claude-hook.mjs`, denies
+  `AskUserQuestion` with the reason: write the question in your reply text and end the turn;
+  if the user does not answer, skip that question and keep iterating on the other tasks
+  already decided, and the settings template's
+  `permissions.deny` row `AskUserQuestion` holds with hooks off (`settings-hooks.mjs --apply`
+  carries it into the payload; doctor's `payload-hooks-drift` names a payload without it).
 
 ### Delivery outcomes
 
@@ -561,7 +557,7 @@ No macOS/Linux or multi-machine acceptance was performed in this baseline.
 | Clear/resume/fork | Live clear and in-process resume (2026-10-08); automated process-id routing and id learning | Automated user-fork classification/backlog | Resume identity and full fork isolation for both hosts |
 | Command/file approvals | Historical live Claude permission button; automated relay | Automated command/file relay | Native acceptance, local-first/remote-first and stale callbacks |
 | Other tool approvals | Unverified: Write/Edit/Bash/WebFetch/MCP coverage under explicit modes | Unsupported remotely outside recognized native methods | Trace emitted request, bridge relay and native outcome separately |
-| Questions | Unverified channel behavior for AskUserQuestion | Native-only request_user_input | Do not infer support from ordinary text injection |
+| Questions | None by design: AskUserQuestion is denied (ruling 2026-11-29); a question is reply text | Native-only request_user_input | Do not infer support from ordinary text injection |
 | Interrupt | Unsupported remotely; use local Esc | Automated native interrupt | Live interruption and session/turn identity |
 | Failure notifications | Automated StopFailure/failure alert formatting | Automated failed-turn alert formatting | Live failure plus muted-group mention delivery |
 | Restart/reconnect | Automated disconnect handling; cached-topic lifecycle | Automated transport close and subscriptions | Approved daemon restart, pending request replay and input uncertainty |
@@ -583,7 +579,7 @@ No macOS/Linux or multi-machine acceptance was performed in this baseline.
    not tokens, full prompts, private paths or sensitive tool payloads. No new tracing
    subsystem is needed: existing logs plus a sanitized acceptance note suffice.
 5. Claude coverage: exercise Write, Edit, safe Bash, disposable-file deletion, WebFetch,
-   MCP and AskUserQuestion in main/child cases. Record local dialog -> channel -> adapter
+   and MCP in main/child cases. Record local dialog -> channel -> adapter
    -> Telegram -> native result. If no host request was emitted, attribute it to native
    behavior/permission mode rather than declaring a bridge failure.
 6. For both hosts test local-first/remote-first, duplicate and stale buttons, disconnect,
@@ -723,8 +719,7 @@ is suppressed for both current adapters; final answers and approvals remain visi
 - Claude: a state machine driven only by hook edges. Connected starts Unknown (or keeps the
   state of the channel it replaces); `UserPromptSubmit`, a Telegram inject, `PreToolUse` and
   `PostToolUse` -> Working; `Stop` / `StopFailure` -> Idle; `Notification`
-  `permission_prompt` -> Needs approval, `elicitation_dialog` or an `AskUserQuestion` ->
-  Needs input, `idle_prompt` -> Idle; the channel socket closing -> Ended. An interrupted turn fires no Stop
+  `permission_prompt` -> Needs approval, `elicitation_dialog` (MCP) -> Needs input, `idle_prompt` -> Idle; the channel socket closing -> Ended. An interrupted turn fires no Stop
   hook: it reads Working until the next edge (`idle_prompt` fires after about a minute
   idle). A channel `permission_request` alone does not change the state. Reply tool is not
   completion.

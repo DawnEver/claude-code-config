@@ -53,12 +53,12 @@ export const STEPS = {
       match: { field: 'notification_type', pattern: 'permission_prompt|idle_prompt|elicitation_dialog' } },
   ],
   // Every tool call. The bridge's activity edge and task (a foreground shell on the board) runs
-  // beside the guard, as its own async entry did, so the call waits on neither twice. The question
-  // call of AskUserQuestion runs after the guard: a denied question is never posted.
+  // beside the guard, as its own async entry did, so the call waits on neither twice.
+  // AskUserQuestion is denied first (user ruling 2026-11-29; no-ask-hook.js): ask in the reply text.
   PreToolUse: [
+    { script: 'hooks/no-ask-hook.js', budgetMs: 500, match: { field: 'tool_name', pattern: 'AskUserQuestion' } },
     { script: 'hooks/loop-guard-hook.js', budgetMs: 1500 },
-    { script: 'hooks/bridge-hook.js', args: ['--question'], budgetMs: 1500, match: { field: 'tool_name', pattern: 'AskUserQuestion' } },
-    { script: 'hooks/bridge-hook.js', budgetMs: 1500, concurrent: true, match: { field: 'tool_name', pattern: '(?!AskUserQuestion$).*' } },
+    { script: 'hooks/bridge-hook.js', budgetMs: 1500, concurrent: true },
   ],
 };
 
@@ -182,7 +182,7 @@ const blocks = (r) => r.code === BLOCK && !r.timedOut && !r.error;
  * beside the rest (a side effect nothing waits on, as an `async` hook was), the others in order.
  * -> {output: the merged hook output (table order), blocked: the stderr of a step that exited 2, else null}.
  * A deny or a block ends the ordered run: the call will not happen, so no later ordered step (a
- * question waiting minutes for its answer) is spent on it.
+ * guard counting a call that will not happen) is spent on it.
  */
 export async function runSteps(steps, raw, event, { run = runStep } = {}) {
   const started = new Map(steps.filter((s) => s.concurrent).map((s) => [s, run(s, raw)]));
