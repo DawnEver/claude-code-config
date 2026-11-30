@@ -6,7 +6,8 @@
 //                                                             the sync dir's claude_settings.json
 //
 // claude_settings.json is the user's payload in the sync dir, seeded ONCE from the template by
-// setup; nothing else rewrites it, so a hook rewiring merged into the template reached no
+// setup; setup.js now runs applyHooksStep on every run (a stale payload kept calling a removed
+// hook script until 2026-11-30); before that nothing rewrote it, so a hook rewiring merged into the template reached no
 // workstation (the 2026-11-16 finding). The hooks are machine wiring, not a personal preference:
 // the template is their one source, doctor reports a payload whose hooks differ
 // (payload-hooks-drift) and this door applies them. Every other key of the payload is kept.
@@ -48,12 +49,28 @@ export function applyTemplateHooks({ settingsPath = path.join(getSyncDir(), 'cla
   return { changed: true, events };
 }
 
+/**
+ * setup's step: apply the template hooks and say so in setup's line format.
+ * -> {ok: boolean, line: string}
+ */
+export function applyHooksStep(paths = {}) {
+  const settingsPath = paths.settingsPath ?? path.join(getSyncDir(), 'claude_settings.json');
+  try {
+    const { changed, events } = applyTemplateHooks({ ...paths, settingsPath });
+    return { ok: true, line: changed ? `UPDATED ${settingsPath}: hooks of ${events.join(', ')} now match the template`
+      : `OK    ${settingsPath}: hooks already match the template` };
+  } catch (e) {
+    return { ok: false, line: `ERR   ${settingsPath}: template hooks not applied: ${e.message}` };
+  }
+}
+
 if (isMain(import.meta.url)) {
   const settingsPath = path.join(getSyncDir(), 'claude_settings.json');
   try {
     if (process.argv.includes('--apply')) {
-      const { changed, events } = applyTemplateHooks({ settingsPath });
-      console.log(changed ? `UPDATED ${settingsPath}: hooks of ${events.join(', ')} now match the template` : `OK    ${settingsPath}: hooks already match the template`);
+      const { ok, line } = applyHooksStep({ settingsPath });
+      console.log(line);
+      process.exitCode = ok ? 0 : 1;
     } else {
       const events = hooksDrift(JSON.parse(fs.readFileSync(settingsPath, 'utf8')),
         JSON.parse(fs.readFileSync(path.join(sourceDir, 'claude_settings.template.json'), 'utf8')));

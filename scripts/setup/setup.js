@@ -8,6 +8,7 @@ import { checkMacNotify } from './check-mac-notify.js';
 import { installCliWrappers } from './install-cli-wrappers.js';
 import { regenerateCodexArtifacts } from './inject-codex-providers.mjs';
 import { refreshProviderCache } from './provider-setup.mjs';
+import { applyHooksStep } from './settings-hooks.mjs';
 import { composeCodexConfigFile } from './codex-config-file.mjs';
 import { installCodexHooks } from './codex-hooks.mjs';
 import { isMain } from '../shared/is-main.mjs';
@@ -650,6 +651,12 @@ export function setup(options = {}) {
   }
 
   const counters = { created: 0, skipped: 0, errors: earlyErrors, replace };
+
+  // The template owns the payload's hooks (settings-hooks.mjs): a re-render carries them, so a
+  // hook script removed from the repo stops being called on every host.
+  const hooksStep = applyHooksStep();
+  console.log(hooksStep.line);
+  if (!hooksStep.ok) counters.errors++;
 
   // The provider catalogue is ai-lab's: copy it into ~/.claude/provider-cache.json, the only
   // thing a launcher reads (scripts/shared/provider-cache.mjs). Before the codex artifacts,

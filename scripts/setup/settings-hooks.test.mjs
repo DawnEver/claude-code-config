@@ -54,3 +54,20 @@ test('doctor: a payload whose hooks differ from the template is a FAIL naming th
     assert.deepEqual(checkPayloadShape(f.dir, f.dir, ['claude_settings.json']), []);
   } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
 });
+
+test('setup step: applyHooksStep reports UPDATED, then OK, and ERR on an unreadable payload', async () => {
+  const { applyHooksStep } = await import('./settings-hooks.mjs');
+  const f = fixture({ model: 'opus', hooks: OLD });
+  try {
+    assert.match(applyHooksStep(f).line, /^UPDATED .*PostToolUse, SessionStart/);
+    assert.deepEqual(applyHooksStep(f), { ok: true, line: `OK    ${f.settingsPath}: hooks already match the template` });
+    const r = applyHooksStep({ ...f, settingsPath: path.join(f.dir, 'absent.json') });
+    assert.equal(r.ok, false);
+    assert.match(r.line, /^ERR   .*absent\.json/);
+  } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test('setup.js runs the hooks step, so a re-render carries template hooks into the payload', () => {
+  const src = fs.readFileSync(new URL('./setup.js', import.meta.url), 'utf8');
+  assert.match(src, /applyHooksStep\(/);
+});
