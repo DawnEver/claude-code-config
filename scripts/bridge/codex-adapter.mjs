@@ -14,6 +14,7 @@
 
 import { EventEmitter } from 'events';
 import { spawn, execFile } from 'child_process';
+import { ownIdentityEnv } from '../shared/harness-env.mjs';
 import { WsStreamClient } from './ws-stream.mjs';
 import { JsonRpcPeer } from './jsonrpc.mjs';
 import { BRIDGE_DEFAULTS } from './context.mjs';
@@ -197,7 +198,7 @@ export function isMainSession(thread, sources = BRIDGE_DEFAULTS.codexSources, is
 
 export class CodexAdapter extends EventEmitter {
   constructor({ connect = connectProxy, probe = probeDaemon, clientName = 'cc-config-bridge', now = Date.now, resumeRetryMs = 3000, sources = BRIDGE_DEFAULTS.codexSources, localObserver = null, isLocalProvider: isLocal = isLocalProvider,
-    home = null, refPrefix = '', wake = null, resumeOut = execResume } = {}) {
+    home = null, refPrefix = '', wake = null, resumeOut = execResume, ownEnv = (env) => ownIdentityEnv('codex', env) } = {}) {
     super();
     // `wake({session, deliver, refused})`: keeps the thread's forge await armed (scripts/shared/forge-wake.mjs) while
     // the thread is idle -- loaded and idle, or released -- so a forge event starts a turn (D319 #3). null: off.
@@ -206,7 +207,9 @@ export class CodexAdapter extends EventEmitter {
     this.resumeOut = resumeOut;
     this.isLocalProvider = isLocal;
     // `home`: the CODEX_HOME whose shared app-server this attaches to (null: the inherited one).
-    this.env = home ? { ...process.env, CODEX_HOME: home } : process.env;
+    // Every codex it spawns (probe, proxy, exec resume -- and the daemon a proxy starts, which outlives this bridge)
+    // carries only Codex's identity: the bridge itself runs under a Claude session's env (harness-env.mjs).
+    this.env = ownEnv(home ? { ...process.env, CODEX_HOME: home } : process.env);
     this.refPrefix = refPrefix;   // keeps approval/question refs unique across adapters (CodexHomes)
     this.sources = sources;
     this.agent = 'codex';

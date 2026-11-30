@@ -106,11 +106,19 @@ test('missing shared file returns a clear error', () => {
 
 // ── provenance (docs/harness-architecture.md §8b) ──
 
-test('provenance: the codex launcher injects nothing (config.toml shell_environment_policy does)', () => {
+test('provenance: the codex launcher names Codex and injects nothing else (config.toml shell_environment_policy does)', () => {
   const { env } = buildCodexInvocation({ provider: null, envSettingsPath: '/nonexistent' });
   assert.equal(env.HARNESS_MACHINE, process.env.HARNESS_MACHINE);
-  assert.equal(env.HARNESS_AGENT, process.env.HARNESS_AGENT);
+  assert.equal(env.HARNESS_AGENT, 'codex');
   assert.equal(env.GIT_COMMITTER_NAME, process.env.GIT_COMMITTER_NAME);
+});
+
+test('a codex started from a Claude session carries no Claude identity (dev-lab native_session.json names it)', () => {
+  const baseEnv = { CLAUDE_CODE_SESSION_ID: 'c', HARNESS_AGENT: 'claude', CODEX_THREAD_ID: 't' };
+  const { env } = buildCodexInvocation({ provider: null, envSettingsPath: '/nonexistent', baseEnv, codexHome: '/h' });
+  assert.equal(env.CLAUDE_CODE_SESSION_ID, undefined);
+  assert.equal(env.CODEX_THREAD_ID, 't');
+  assert.equal(env.HARNESS_AGENT, 'codex');
 });
 
 // ── session bridge: the TUI must attach to the shared app-server (docs/bridge.md) ──

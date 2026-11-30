@@ -15,6 +15,7 @@ import { baseDir, readSeats, resolveSeat, seatHome, seatsFor } from '../shared/s
 import { PROVIDER_KEYS } from '../shared/provider-keys.js';
 import { readMergedEnvSettings, LOCAL_ENV_SETTINGS_PATH } from '../shared/config.mjs';
 import { readMachineName, readGitUserName, provenanceEnv } from '../shared/machine.mjs';
+import { ownIdentityEnv } from '../shared/harness-env.mjs';
 import { claudeResumeArgs } from '../shared/vendor-session.mjs';
 import { readBridgeConfig } from '../bridge/context.mjs';
 import { readProviderCache } from '../shared/provider-cache.mjs';
@@ -77,7 +78,7 @@ export function buildClaudeInvocation({
   // A local model chosen with `-l` (local-serve.mjs chooseLocalModel): it drives every role.
   model = null,
 }) {
-  const env = { ...process.env };
+  const env = ownIdentityEnv('claude', process.env);
   for (const k of PROVIDER_KEYS) delete env[k];
   Object.assign(env, provenanceEnv({ machine, agent: 'claude', userName: gitUserName, env }));
   // The launcher alone picks the config dir: a seat's (scripts/shared/seats.mjs), else the

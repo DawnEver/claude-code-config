@@ -823,3 +823,16 @@ test('execResume passes the prompt on stdin, never through the shell, and names 
   await assert.rejects(execResume('019a-bc', 'x', { spawnFn: fakeSpawn(1) }), /exited 1: no thread/);
   await assert.rejects(execResume('a b', 'x', { spawnFn: fakeSpawn(0) }), /not a thread id/);
 });
+
+test('every codex the bridge spawns carries only Codex identity, though the bridge runs under a Claude session', () => {
+  const saved = process.env.CLAUDE_CODE_SESSION_ID;
+  process.env.CLAUDE_CODE_SESSION_ID = 'leak';
+  try {
+    const a = new CodexAdapter({ home: '/h' });
+    assert.equal(a.env.CLAUDE_CODE_SESSION_ID, undefined);
+    assert.equal(a.env.HARNESS_AGENT, 'codex');
+    assert.equal(a.env.CODEX_HOME, '/h');
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_CODE_SESSION_ID; else process.env.CLAUDE_CODE_SESSION_ID = saved;
+  }
+});
