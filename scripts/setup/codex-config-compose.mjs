@@ -36,6 +36,7 @@ import {
   CODEX_TOML_END_MARKER as END,
 } from './inject-codex-providers.mjs';
 import { CODEX_DEFAULT_MODEL } from '../shared/codex-model.mjs';
+import { CODEX_MAX_THREADS } from '../shared/codex-agents.mjs';
 
 /**
  * Dotted table prefixes Codex writes by itself. Anything under these is machine state and
@@ -277,7 +278,7 @@ export function withShellEnvSet(head = '', vars = {}) {
  * Build the per-host `~/.codex/config.toml`.
  */
 export function composeCodexConfig({ head = '', providersBlock = '', localSections = '' } = {}) {
-  const chunks = [withCodexDefaultModel(withoutRetiredCodexRootKey(head)).trim()];
+  const chunks = [withCodexAgentWidth(withCodexDefaultModel(withoutRetiredCodexRootKey(head))).trim()];
 
   const body = providersBlock.trim();
   if (body) chunks.push([START, body, END].join('\n'));
@@ -305,6 +306,48 @@ export function rootCodexModel(text = '') {
  */
 export function withCodexDefaultModel(text = '', model = CODEX_DEFAULT_MODEL) {
   return `model = ${tomlStr(model)}\n${withoutRootKey(text, 'model').replace(/^\n+/, '')}`;
+}
+
+// Codex reads the cap under either spelling; `max_threads` is its alias.
+const AGENTS = 'agents';
+const AGENT_CAP_KEY = 'max_concurrent_threads_per_session';
+const agentCapLine = /^\s*["']?(?:max_concurrent_threads_per_session|max_threads)["']?\s*=\s*(\d+)/;
+
+/** The `[agents]` table's line range (header .. before the next header), or null. */
+function agentsRegion(lines) {
+  const start = lines.findIndex(l => parseHeader(l) === AGENTS);
+  if (start < 0) return null;
+  let end = lines.findIndex((l, i) => i > start && parseHeader(l) !== null);
+  if (end < 0) end = lines.length;
+  return { start, end };
+}
+
+/** The concurrent agent-thread cap `[agents]` states, or null. */
+export function codexAgentThreads(text = '') {
+  const lines = String(text).split('\n');
+  const r = agentsRegion(lines);
+  if (!r) return null;
+  const m = lines.slice(r.start + 1, r.end).map(l => agentCapLine.exec(l)).find(Boolean);
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * The repo declares the seat's agent width once (scripts/shared/codex-agents.mjs); the host
+ * projection states it in `[agents]`, replacing either spelling the shared head carries.
+ */
+export function withCodexAgentWidth(text = '', threads = CODEX_MAX_THREADS) {
+  const lines = String(text).replace(/\s+$/, '').split('\n');
+  const ours = `${AGENT_CAP_KEY} = ${threads}`;
+  const r = agentsRegion(lines);
+  if (r) {
+    const body = lines.slice(r.start + 1, r.end).filter(l => !agentCapLine.test(l));
+    while (body.length && !body[body.length - 1].trim()) body.pop();
+    const gap = r.end < lines.length ? [''] : [];
+    lines.splice(r.start + 1, r.end - r.start - 1, ours, ...body, ...gap);
+  } else {
+    lines.push('', `[${AGENTS}]`, ours);
+  }
+  return lines.join('\n').replace(/^\n+/, '') + '\n';
 }
 
 const withoutRootKey = (text, key) => scanRootKey(text, key).kept.join('\n');
