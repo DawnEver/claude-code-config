@@ -53,6 +53,24 @@ test('doctor names a host config or payload whose Codex model differs from the d
   assert.equal(fs.readFileSync(payloadPath, 'utf8'), stale);
 });
 
+test('doctor names a host config whose Codex agent cap differs from the declared width, read-only', async t => {
+  const { checkCodexAgentWidth } = await import('./doctor.js');
+  const { CODEX_MAX_THREADS } = await import('../shared/codex-agents.mjs');
+  const dir = tempDir('doctor-codex-agents-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const configPath = path.join(dir, 'config.toml');
+  assert.deepEqual(checkCodexAgentWidth({ configPath }), [], 'no Codex here: nothing to check');
+  fs.writeFileSync(configPath, `[agents]\nmax_concurrent_threads_per_session = ${CODEX_MAX_THREADS}\n`);
+  assert.deepEqual(checkCodexAgentWidth({ configPath }), []);
+  const stale = 'model = "x"\n';
+  fs.writeFileSync(configPath, stale);
+  const [issue] = checkCodexAgentWidth({ configPath });
+  assert.equal(issue.level, 'FAIL');
+  assert.match(issue.title, /Codex default/);
+  assert.match(issue.detail, /setup.js/);
+  assert.equal(fs.readFileSync(configPath, 'utf8'), stale);
+});
+
 test('doctor warns about unidentified or dead cache lock owners without changing the lock', async t => {
   const { checkPluginCacheLock } = await import('./doctor.js');
   const codexHome = tempDir('doctor-cache-lock-');

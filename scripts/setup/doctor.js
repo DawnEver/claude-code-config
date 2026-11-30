@@ -31,7 +31,8 @@ import { inspectAgyConfig, agyInstalled, untrustedWorkspaces } from './agy-confi
 import { readMachineRepos } from '../shared/machine-repos.mjs';
 import { readMarketDir } from '../shared/market-dir.mjs';
 import { inspectProtectedPluginCaches, inspectPluginCacheLock } from './update-codex-plugins.mjs';
-import { withoutRetiredCodexRootKey, rootCodexModel } from './codex-config-compose.mjs';
+import { withoutRetiredCodexRootKey, rootCodexModel, codexAgentThreads } from './codex-config-compose.mjs';
+import { CODEX_LANE_WIDTH, CODEX_MAX_THREADS } from '../shared/codex-agents.mjs';
 import { CODEX_DEFAULT_MODEL } from '../shared/codex-model.mjs';
 import { SYNC_PAYLOAD_FILES } from '../shared/sync-dir.mjs';
 import { hooksDrift } from './settings-hooks.mjs';
@@ -581,6 +582,18 @@ export function checkCodexModel({ configPath = path.join(codexDir, 'config.toml'
   return out;
 }
 
+// The seat's agent width is declared once (scripts/shared/codex-agents.mjs). Read-only: a
+// composed host file stating another cap, or none (Codex's own default), is stale.
+export function checkCodexAgentWidth({ configPath = path.join(codexDir, 'config.toml') } = {}) {
+  let text;
+  try { text = fs.readFileSync(configPath, 'utf8'); } catch { return []; }
+  const threads = codexAgentThreads(text);
+  if (threads === CODEX_MAX_THREADS) return [];
+  return [finding('FAIL', 'codex-agent-width',
+    `${configPath} caps agents at ${threads ?? 'the Codex default'}; the declared width is ${CODEX_LANE_WIDTH} lanes (${CODEX_MAX_THREADS} threads)`,
+    'fix: node scripts/setup/setup.js (recomposes [agents] from scripts/shared/codex-agents.mjs); a running Codex reads it on restart')];
+}
+
 // The fleet's bridge config is shared, but each host needs its OWN bot (one getUpdates
 // consumer per token). A host that never got one is silently absent from Telegram.
 export function checkBridgeHost({ sharedPath = path.join(HOME, '.claude', 'claude_env_settings.json'),
@@ -806,6 +819,7 @@ export function runChecks({ syncDir = getSyncDir(), repoRoot = sourceDir, home =
     ...checkRetiredCodexRootKey({ configPath: path.join(home === HOME ? codexDir : path.join(home, '.codex'), 'config.toml') }),
     ...checkCodexModel({ configPath: path.join(home === HOME ? codexDir : path.join(home, '.codex'), 'config.toml'),
       payloadPath: syncDir ? path.join(syncDir, 'codex_config.toml') : null }),
+    ...checkCodexAgentWidth({ configPath: path.join(home === HOME ? codexDir : path.join(home, '.codex'), 'config.toml') }),
   ];
 }
 
