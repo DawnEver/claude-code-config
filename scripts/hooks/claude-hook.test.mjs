@@ -57,7 +57,7 @@ const NARROWED_TOOL_HOOKS = { hooks: {
 } };
 
 /**
- * Whether `settings` makes the bridge's mirror call (not its question call) for one hook payload:
+ * Whether `settings` makes the bridge's mirror call for one hook payload:
  * a matching direct bridge-hook command, or a claude-hook entry whose steps include it.
  */
 function bridgeMirrors(settings, payload) {
@@ -66,7 +66,7 @@ function bridgeMirrors(settings, payload) {
   return (settings.hooks?.[event] ?? []).filter((g) => matches(g.matcher, name)).flatMap((g) => g.hooks).some((h) => {
     if (/bridge-hook\.js$/.test(h.command)) return true;
     const entry = /claude-hook\.mjs --event (\w+)$/.exec(h.command);
-    return Boolean(entry) && stepsFor(entry[1], 'foreground', payload).some((s) => s.script === 'hooks/bridge-hook.js' && !s.args?.includes('--question'));
+    return Boolean(entry) && stepsFor(entry[1], 'foreground', payload).some((s) => s.script === 'hooks/bridge-hook.js');
   });
 }
 
@@ -143,10 +143,10 @@ test('the bridge mirrors every event it did before the consolidation', () => {
     ['hooks/notify-hook.js', 'hooks/bridge-hook.js']);
   const pre = (tool) => stepsFor('PreToolUse', 'foreground', { tool_name: tool }).map((s) => [s.script, ...(s.args ?? [])].join(' '));
   assert.deepEqual(pre('Bash'), ['hooks/loop-guard-hook.js', 'hooks/bridge-hook.js']);
-  assert.deepEqual(pre('AskUserQuestion'), ['hooks/loop-guard-hook.js', 'hooks/bridge-hook.js --question'], 'its question call, not a second mirror');
+  assert.deepEqual(pre('AskUserQuestion'), ['hooks/no-ask-hook.js', 'hooks/loop-guard-hook.js', 'hooks/bridge-hook.js'], 'denied first (ruling 2026-11-29)');
   for (const tool of ['Read', 'Edit', 'Bash', 'PowerShell', 'Agent', 'Monitor', 'TaskStop', 'AskUserQuestion', 'mcp__x__y']) {
     for (const event of ['PostToolUse', 'PostToolUseFailure']) assert.equal(bridgeMirrors(template, { hook_event_name: event, tool_name: tool }), true, `${event}(${tool})`);
-    if (tool !== 'AskUserQuestion') assert.equal(bridgeMirrors(template, { hook_event_name: 'PreToolUse', tool_name: tool }), true, `PreToolUse(${tool})`);
+    assert.equal(bridgeMirrors(template, { hook_event_name: 'PreToolUse', tool_name: tool }), true, `PreToolUse(${tool})`);
   }
 });
 
@@ -166,7 +166,7 @@ test('stepsFor: lanes split by background, a match filters on its payload field'
   assert.deepEqual(stepsFor('SessionStart', 'foreground').map((s) => s.script), ['hooks/sync-hook.js', 'hooks/setup-check-hook.js', 'setup/doctor.js']);
   assert.deepEqual(stepsFor('Notification', 'foreground', { notification_type: 'auth_success' }).map((s) => s.script), ['hooks/notify-hook.js']);
   assert.deepEqual(stepsFor('Notification', 'foreground', { notification_type: 'permission_prompt_x' }).map((s) => s.script), ['hooks/notify-hook.js'], 'anchored');
-  assert.equal(stepsFor('PreToolUse', 'foreground', { tool_name: 'AskUserQuestionX' }).at(-1).args, undefined, 'the exclusion is anchored too');
+  assert.deepEqual(stepsFor('PreToolUse', 'foreground', { tool_name: 'AskUserQuestionX' }).map((s) => s.script), ['hooks/loop-guard-hook.js', 'hooks/bridge-hook.js'], 'the deny is anchored too');
   assert.deepEqual(stepsFor('Nope', 'foreground'), []);
 });
 
@@ -434,6 +434,6 @@ test('doctor reads the entry out of the bootstrap command; the drift check holds
     fs.copyFileSync(path.join(SCRIPTS, 'hooks', 'claude-hook.mjs'), path.join(dir, '.claude', 'scripts', 'hooks', 'claude-hook.mjs'));
     assert.deepEqual(checkHooks(settings, dir), []);
     assert.deepEqual(hooksDrift(structuredClone(template), template), []);
-    assert.deepEqual(hooksDrift({ hooks: { ...template.hooks, ...NARROWED_TOOL_HOOKS.hooks } }, template), ['PostToolUse', 'PostToolUseFailure', 'PreToolUse']);
+    assert.deepEqual(hooksDrift({ permissions: template.permissions, hooks: { ...template.hooks, ...NARROWED_TOOL_HOOKS.hooks } }, template), ['PostToolUse', 'PostToolUseFailure', 'PreToolUse']);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

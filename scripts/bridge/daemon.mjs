@@ -27,19 +27,21 @@ import os from 'os';
 import { spawn } from 'child_process';
 import { fileURLToPath } from 'url';
 import path from 'path';
-import { randomBytes, createHash } from 'crypto';
+import { randomBytes } from 'crypto';
 import { acquireDaemonLock } from './ensure.mjs';
 import { isMain } from '../shared/is-main.mjs';
 import { readMachineName } from '../shared/machine.mjs';
+import { displayNames as nativeDisplayNames } from '../shared/native-session.mjs';
+import { sessionPrs as nativeSessionPrs, workItem } from '../shared/session-prs.mjs';
 import { TelegramClient, ATTACHMENT_LIMITS } from './telegram.mjs';
 import { CodexAdapter, CodexHomes } from './codex-adapter.mjs';
 import { CodexLocalObserver } from './codex-local.mjs';
+import { ForgeWake } from '../shared/forge-wake.mjs';
 import { resolveCodexHome, codexHomeKey } from '../shared/codex-home.mjs';
 import { ClaudeAdapter } from './claude-adapter.mjs';
 import { AgyAdapter, AGY_CWD_FILE } from './agy-adapter.mjs';
 import { TopicCache } from './topic-cache.mjs';
 import { AccountReader, accountFor } from './quota.mjs';
-import { BalanceReader } from './balances.mjs';
 import { ForgeReader } from './forges.mjs';
 import { HpcReader } from './hpc.mjs';
 import { healSyncLinks } from '../setup/check-links.js';
@@ -76,9 +78,9 @@ export const cardWho = ({ agent, seat, provider }, machine) => `${agent}${seat ?
  * window use, a balance's amounts) and this machine's load. Either is left out when unknown;
  * observation-only sessions have no account (quota.mjs accountFor).
  */
-export function cardDetail(s, { accounts = [], balanceEntries = [], resources = null } = {}) {
+export function cardDetail(s, { accounts = [], resources = null } = {}) {
   const lines = [];
-  const a = accounts.find(x => x.key === accountFor(s, accounts, balanceEntries));
+  const a = accounts.find(x => x.key === accountFor(s, accounts));
   if (a?.kind === 'balance') {
     lines.push(`Account: ${[a.provider, a.label].filter(Boolean).join(' ')} · ${a.error ?? a.balances.map(x => `${x.amount.toFixed(2)} ${x.currency}`).join(' · ')}`);
   } else if (a) {
@@ -95,12 +97,13 @@ export function cardDetail(s, { accounts = [], balanceEntries = [], resources = 
 }
 
 /**
- * `[name | ]machine | [project |] branch | agent[ · suffix]`: the session's own name (Claude's
- * /rename or generated title, Codex's thread name) first, so a Topic list reads by task.
- * projectInTitle drops the project in a group dedicated to one repo: 'main' keeps it only on
- * main/master, 'never' always drops it.
+ * `[name | ]display | [project |] work item`: the session's own name (Claude's /rename or
+ * generated title, Codex's thread name) first, so a Topic list reads by task; `display` is
+ * dev-lab's `<machine> · <agent> · <suffix>` (shared/native-session.mjs); the work item is the
+ * session's PR when dev-lab knows one (shared/session-prs.mjs: `#1164`, `dev-lab#1164`), else its branch. projectInTitle drops the project in a group dedicated to one repo: 'main'
+ * keeps it only on main/master, 'never' always drops it.
  */
-export function topicTitle({ name, machine, project, branch, agent, suffix = '', projectInTitle = 'always' }) {
+export function topicTitle({ name, display, project, branch, work = branch, projectInTitle = 'always' }) {
   const clean = value => String(value ?? '').replace(/[|\r\n]/g, ' ').trim();
   const clip = (value, max) => {
     const chars = Array.from(value);
@@ -109,25 +112,25 @@ export function topicTitle({ name, machine, project, branch, agent, suffix = '',
   const projectName = clean(project).replace(/[-_ ]+(?:studio|lab)(?=$|[-_ ])/gi, '') || 'unknown';
   const showProject = projectInTitle === 'always' || (projectInTitle === 'main' && ['main', 'master'].includes(clean(branch)));
   const label = clean(name);
-  const head = `${label ? `${clip(label, 40)} | ` : ''}${clip(clean(machine), 24)} | ${showProject ? `${clip(projectName, 32)} | ` : ''}`;
-  const tail = ` | ${clip(clean(agent), 20)}${suffix ? ` · ${suffix}` : ''}`;
-  const available = Math.max(1, 128 - Array.from(head + tail).length);
-  const source = Array.from(clean(branch) || 'detached');
-  const shortened = source.length > available ? source.slice(0, available - 1).join('') + '…' : source.join('');
-  return head + shortened + tail;
+  const head = `${label ? `${clip(label, 40)} | ` : ''}${clip(clean(display), 44)} | ${showProject ? `${clip(projectName, 32)} | ` : ''}`;
+  const available = Math.max(1, 128 - Array.from(head).length);
+  const source = Array.from(clean(work) || 'detached');
+  return head + (source.length > available ? source.slice(0, available - 1).join('') + '…' : source.join(''));
 }
 
 export class Bridge {
   /**
    * @param {{ telegram, adapters?: EventEmitter[], config, machine: string,
    *           resolveContext?: (cwd, hints) => {project, branch},
-   *           topicCacheFile?: string|null, log?: (msg) => void, now?: () => number }} deps
+   *           topicCacheFile?: string|null, log?: (msg) => void, now?: () => number,
+   *           displayNames?: (identities: string[], machine: string) => Record<string, string>,
+   *           sessionPrs?: (identities: string[]) => Record<string, {repo, number, branch, at}[]> }} deps
    */
   constructor({ telegram, adapters = [], config, machine, resolveContext = gitContext,
     topicCacheFile = null, log = () => {}, now = Date.now, alertGraceMs = ALERT_GRACE_MS,
-    uploadsDir = path.join(BRIDGE_RUNTIME_DIR, 'uploads'), telegramEnabled = true, cardFacts = () => ({}), onAlert = null }) {
+    uploadsDir = path.join(BRIDGE_RUNTIME_DIR, 'uploads'), telegramEnabled = true, cardFacts = () => ({}), onAlert = null, displayNames = nativeDisplayNames, sessionPrs = nativeSessionPrs }) {
     // onAlert(alert): where an alert for the human goes when the dashboard is configured (DashboardPush.raise).
-    Object.assign(this, { telegram, config, machine, resolveContext, log, now, alertGraceMs, uploadsDir, cardFacts, onAlert });
+    Object.assign(this, { telegram, config, machine, resolveContext, log, now, alertGraceMs, uploadsDir, cardFacts, onAlert, displayNames, sessionPrs });
     this.telegramEnabled = telegramEnabled;
     this.hosts = new Map(adapters.map((a) => [a.agent, a]));
     this.sessions = new Map();   // key -> session (lifecycle.mjs record + routing fields)
@@ -212,11 +215,8 @@ export class Bridge {
       // A Claude seat (scripts/shared/seats.mjs) names the login the session runs as; a provider, the API platform it spends instead.
       const s = { ...newSession({ key, cached, now: this.now() }), agent, id, chatId, name: sessionName(name),
         project: ctx.project, branch: ctx.branch, repo: ctx.repo ?? null, cwd, seat, provider, chain: Promise.resolve(), injected: [] };
-      s.titleOf = (suffix = '') => topicTitle({ name: s.name, machine: this.machine, project: ctx.project, branch: ctx.branch,
-        agent: seat || provider ? `${agent}:${seat ?? provider}` : agent, suffix, projectInTitle: this.config.projects[ctx.project]?.projectInTitle });
-      const base = s.base = s.title = s.titleOf();
       this.sessions.set(key, s);
-      s.title = this.#selectTitle(s, cached?.title);
+      s.title = this.#selectTitle(s);
       if (cached && cached.title !== s.title) {
         await this.#serial(s, async () => {
           try {
@@ -225,7 +225,7 @@ export class Bridge {
             this.#save(s);
           } catch (e) {
             if (TOPIC_UNCHANGED.test(e.message)) this.#save(s);
-            else { s.title = cached.title ?? base; this.#warnOnce('editForumTopic', e.message); }
+            else { s.title = cached.title; this.#warnOnce('editForumTopic', e.message); }
           }
         });
         if (this.sessions.get(key) !== s) return;
@@ -259,7 +259,7 @@ export class Bridge {
   dashboardSessions() {
     return [...this.sessions.values()].filter((s) => s.state !== 'ended' && s.topicId && s.chatId !== null)
       .map((s) => ({ s, snap: this.hosts.get(s.agent)?.statusSnapshot?.(s.id) })).map(({ s, snap }) => ({
-      id: s.id, agent: s.agent, name: s.name ?? s.title, project: s.project ?? null, branch: s.branch ?? null, seat: s.seat ?? null, provider: s.provider ?? null, repo: s.repo ?? null,
+      id: s.id, agent: s.agent, display: s.display ?? null, name: s.name ?? s.title, project: s.project ?? null, branch: s.branch ?? null, seat: s.seat ?? null, provider: s.provider ?? null, repo: s.repo ?? null,
       unread: s.unread ?? 0, mention: !!s.mention, posted: s.posted ?? 0,
       lastPostAt: s.lastPostAt != null ? new Date(s.lastPostAt).toISOString() : null,
       ...(snap?.observationOnly ? { observationOnly: true } : {}),
@@ -279,11 +279,10 @@ export class Bridge {
     const name = sessionName(raw);
     if (!s || s.name === name) return;
     s.name = name;
-    s.base = s.titleOf();
     // Behind any Topic creation in flight, so the Topic it creates is retitled too.
     await this.#serial(s, async () => {
       if (this.sessions.get(key) !== s) return;
-      const title = this.#selectTitle(s, null);
+      const title = this.#selectTitle(s);
       if (!s.topicId) { s.title = title; return; }
       if (title === s.title) return;
       try { await this.telegram.editForumTopic(s.chatId, s.topicId, title); }
@@ -333,7 +332,7 @@ export class Bridge {
     // The old session's in-flight writes land before the new owner's first one.
     x.chain = Promise.all([x.chain, y.chain]).then(() => {}, () => {});
     Object.assign(x, { chatId: y.chatId, topicId: y.topicId, statusMessageId: y.statusMessageId,
-      state: y.state, closedAt: y.closedAt, title: y.title, base: y.base });
+      state: y.state, closedAt: y.closedAt, title: y.title });
     this.#save(x);
     this.updateStatus(key).catch(err => this.#warnOnce('status-card', err.message));
   }
@@ -478,21 +477,29 @@ export class Bridge {
     s.statusText = content;
   }
 
-  #selectTitle(s, previous) {
-    const taken = new Set([...this.sessions.values()]
-      .filter(o => o !== s && o.chatId === s.chatId && (o.topicId || o.creating)).map(o => o.title));
-    const hash = createHash('sha256').update(s.key).digest('hex');
-    const suffixed = [6, 8, 10, 12, 14, 16].map((n) => s.titleOf(hash.slice(0, n)));
-    // Keep an already-derived short identity across reconnects, not historical counters.
-    if (suffixed.includes(previous) && !taken.has(previous)) return previous;
-    const title = [s.base, ...suffixed].find((t) => !taken.has(t));
-    if (!title) throw new Error('could not derive a unique live Topic title');
-    return title;
+  /**
+   * The Topic title: its display is dev-lab's, whose suffix differs from every live session's in
+   * the same group. Its work item is the session's PR, asked of dev-lab for the same live sessions in one
+   * call. A failing door is logged once (naming it): the title goes without a suffix, or names the branch.
+   */
+  #selectTitle(s) {
+    const live = [...this.sessions.values()]
+      .filter(o => o.chatId === s.chatId && (o === s || o.topicId || o.creating)).map(o => o.key);
+    let display;
+    try { display = this.displayNames(live, this.machine)[s.key]; }
+    catch (e) { this.#warnOnce('session-display', e.message); }
+    s.display = display ?? null;
+    let prs;
+    try { prs = this.sessionPrs(live)[s.key]; }
+    catch (e) { this.#warnOnce('session-prs', e.message); }
+    return topicTitle({ name: s.name, display: display ?? `${this.machine} · ${s.agent}`, project: s.project, branch: s.branch,
+      work: workItem(prs, { repo: s.repo, branch: s.branch }),
+      projectInTitle: this.config.projects[s.project]?.projectInTitle });
   }
 
   async #run(s, action) {
     if (action === 'create') {
-      s.title = this.#selectTitle(s, s.title);
+      s.title = this.#selectTitle(s);
       s.creating = true;
       s.statusMessageId = null; s.statusText = null;
       try {
@@ -965,12 +972,12 @@ export async function main() {
   // that mismatch read as a change every minute and handed the daemon over every minute.
   const startConfig = bridgeConfigRevision();
   writePrivateFile(RUNTIME_FILE, JSON.stringify({ port, token: claude.token, pid: process.pid, sourceRevision, configRevision: startConfig }, null, 2));
-  const codex = new CodexHomes({ create: (home, refPrefix) => new CodexAdapter({ home, refPrefix, sources: config.codexSources,
+  const codex = new CodexHomes({ create: (home, refPrefix) => new CodexAdapter({ home, refPrefix, sources: config.codexSources, wake: (o) => new ForgeWake(o),
     localObserver: new CodexLocalObserver({ root: path.join(home, 'sessions'), sources: config.codexSources }) }) });
   // The pinned card's account and load: the dashboard push's last reading, else a sample of its own.
   const resources = new ResourceReader();
   let lastAccounts = [], lastResources = null;
-  const cardFacts = () => ({ accounts: lastAccounts, balanceEntries: config.balances, resources: config.dashboard ? lastResources : resources.read() });
+  const cardFacts = () => ({ accounts: lastAccounts, resources: config.dashboard ? lastResources : resources.read() });
   const bridge = new Bridge({ telegram, adapters: [codex, claude, agy], config, machine, log, telegramEnabled: !!telegram, cardFacts,
     topicCacheFile: telegram ? path.join(BRIDGE_RUNTIME_DIR, 'topics.json') : null });
 
@@ -1006,10 +1013,8 @@ export async function main() {
   if (config.dashboardError) log(`dashboard: off (${config.dashboardError})`);
   if (config.hpcError) log(`hpc: off (${config.hpcError})`);
   if (config.dashboard) {
-    const accounts = new AccountReader({ machine, log, codex: () => codex.accounts(),
-      codexFallback: (home) => `${machine}/home-${codexHomeKey(home)}`,
-      codexSeriesFile: (home, account) => path.join(BRIDGE_RUNTIME_DIR, `codex-usage-${codexHomeKey(home)}-${createHash('sha256').update(account?.email ?? 'unknown').digest('hex').slice(0, 16)}.jsonl`) });
-    const balances = new BalanceReader({ entries: config.balances, log });
+    // Subscriptions and API balances alike, as ai-lab's usage tool reads them (quota.mjs).
+    const accounts = new AccountReader({ machine, log, codex: () => codex.accounts(), balances: config.balances });
     // The code forges this host can reach (Code tab): its own tokens, read every few minutes.
     const forges = new ForgeReader({ sources: config.forges, log, cursorFile: path.join(BRIDGE_RUNTIME_DIR, `forge-history-${homeKey}.json`) });
     // A dashboard edit is written to the settings file; the change check above then hands over.
@@ -1027,9 +1032,9 @@ export async function main() {
       scanner: new UsageScanner({ cursorFile: path.join(BRIDGE_RUNTIME_DIR, `usage-cursor-${homeKey}.json`),
         sources: () => usageSources(os.homedir(), { machine }) }) });
     push = new DashboardPush({ ...config.dashboard, machine, log, config: () => configSummary(config),
-      sessions: (list) => bridge.dashboardSessions().map(({ observationOnly, ...s }) => ({ ...s, account: observationOnly ? null : accountFor(s, list, config.balances) })),
+      sessions: (list) => bridge.dashboardSessions().map(({ observationOnly, ...s }) => ({ ...s, account: observationOnly ? null : accountFor(s, list) })),
       // Subscriptions and API balances alike: one list of the accounts this host can read.
-      accounts: () => (lastAccounts = [...accounts.read(), ...balances.read()]), forges,
+      accounts: () => (lastAccounts = accounts.read()), forges,
       resources: () => { const r = (lastResources = resources.read()); usage.sample(r); return r; }, onConfigChanges });
     // Alerts for the human (a failed turn) go to the dashboard bot's chat, by the gateway.
     bridge.onAlert = (a) => push.raise(a);

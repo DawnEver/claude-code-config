@@ -17,3 +17,12 @@ test('refresh runs ai_lab.providers under cc-config\'s own interpreter, never a 
   assert.equal(refreshProviderCache({ path, run: runner(documentFor(lab), seen) }).ok, true);
   assert.deepEqual(seen, [ownPython()]);
 });
+
+// 2026-11-29: a failed env build was reported twice, the second time as a stale provider cache.
+test('with the own environment unbuilt, the refresh names that as its cause and runs nothing', () => {
+  const seen = [];
+  const res = refreshProviderCache({ env: { error: 'uv failed' }, run: runner({}, seen) });
+  assert.deepEqual(seen, []);
+  assert.match(res.skipped, /own \.venv was not built/);
+  assert.equal(res.error, undefined);
+});

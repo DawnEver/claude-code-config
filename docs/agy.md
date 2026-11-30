@@ -13,6 +13,7 @@ setup never creates another host's home.
 | `hooks.json` | **merged** | named hook `cc-config`, which runs `scripts/hooks/agy-hook.mjs` |
 | `plugins.json` | **merged** | one `entries` item for the cc-market checkout, with `include_only` set |
 | `~/.gemini/antigravity-cli/settings.json` | **merged** | `statusLine` (`telemetry: true`) -> `scripts/hooks/agy-statusline.mjs`; written only when unset or already ours |
+| `~/.gemini/antigravity-cli/settings.json` `trustedWorkspaces` | **added to** | every checkout the machine file `[repos]` declares that exists here (`installAgyTrustedWorkspaces`); user entries stay |
 
 Like Codex, `agy` has no Claude channel protocol, so setup installs no `session-bridge` MCP server in
 `mcp_config.json` (and cleans up any legacy managed `session-bridge` entry while preserving user MCP
@@ -37,10 +38,30 @@ every `agy` session. Under `node --test`, both installers refuse the live `~/.ge
   missing (`~/.gemini/config/harness-hooks/<Event>.json`).
 - `agy-mcp`: FAIL if a legacy `session-bridge` entry remains in `mcp_config.json`.
 - `agy-plugins`: FAIL when the managed cc-market entry is missing.
+- `agy-trust`: FAIL when a declared checkout is not in `trustedWorkspaces`.
 
 cc-market plugins: `rem`, `sharp-review`, `evolve` and `fabric` are active. The dormant
 `watch`, `cc-latex` and `cc-academia` are listed with `.antigravity-plugin/plugin.json`
 `"disabled": true`.
+
+## Policy: agy answers from Claude's sources
+
+What agy supports (its bundled `agy-customizations` docs `hooks.md` / `rules.md`, `agy --help`, `agy changelog`):
+
+- Approval: `settings.json` `toolPermission` (`request-review` default, `always-proceed`, `strict`), `agentMode`
+  (`auto` default), `permissions` rules (`command(...)`, `mcp(server/tool)`, `read_url(*)`, ...), and the
+  session flag `--dangerously-skip-permissions`. A PreToolUse hook's `decision` is `allow` (runs, no prompt),
+  `deny`, `ask` (prompts; honours "Always allow") or `force_ask`.
+- Trust: `trustedWorkspaces` lists the folders whose workspace customizations (`.agents/hooks.json`,
+  skills, plugins) load without the trust dialog.
+- Instructions: `GEMINI.md` / `AGENTS.md` from the cwd up to the repository root, the global
+  `~/.gemini/config/GEMINI.md`, and `.agents/rules/*.md` only with a `trigger:` frontmatter. A Claude
+  `.claude/rules/*.md` (no frontmatter) and `CLAUDE.md` are never loaded natively.
+
+So nothing is kept twice: `scripts/shared/claude-policy.mjs` reads Claude's own live
+`~/.claude/settings.json` `permissions` rows on every PreToolUse (`deny` row -> `deny`, `allow` row ->
+`allow`; a bare tool name admits every call, as in Claude), and SessionStart injects the checkout's
+`.claude/rules/*.md` (plus `CLAUDE.md` where no `AGENTS.md` stands). Tools no row names still `ask`.
 
 ## Hooks (`agy-hook.mjs --event E`) & Trusted Project Guard Bridge
 
@@ -57,15 +78,14 @@ external clones.
 
 | Event | Does | Output |
 |---|---|---|
-| SessionStart | Detached: `syncBeforeLaunch` + `ensureDaemon`. Inline: `checkLinks`, `doctor --hook`, plus trusted `.claude/settings.json` `SessionStart` hooks | `injectSteps` system message listing warnings/FAILs/context |
-| PreToolUse `*` (timeout 660 s) | `guardCall(..., {host: 'agy'})`, then trusted project guards via `project-guard-bridge.mjs`, then the bridge (up to 600 s in Telegram-started turns), then `permissions.allow` `Bash(...)` family doors | `{decision: "deny", reason}`, bridge `{decision, reason}`, `{decision: "allow"}` for sanctioned doors, else `{decision: "ask"}` |
+| SessionStart | Detached: `syncBeforeLaunch` + `ensureDaemon`. Inline: `checkLinks`, `doctor --hook`, the checkout's `.claude/rules` (`claudeRulesText`), plus trusted `.claude/settings.json` `SessionStart` hooks | `injectSteps` system message listing warnings/FAILs/context |
+| PreToolUse `*` (timeout 660 s) | `guardCall(..., {host: 'agy'})`, then trusted project guards via `project-guard-bridge.mjs`, then the bridge (up to 600 s in Telegram-started turns), then Claude's `permissions` rows (`policyDecision`) and the project `Bash(...)` doors | `{decision: "deny", reason}`, bridge `{decision, reason}`, `{decision: "allow"}` for an allow row or door, else `{decision: "ask"}` |
 | PreInvocation | Delivers pending warnings and runs trusted `UserPromptSubmit` hooks (`hookdispatch UserPromptSubmit`) on the turn's first invocation. A bridge `terminate` stops the turn | `injectSteps`, or `terminationBehavior: "terminate"` with an `errorMessage` |
 | PostToolUse | Runs trusted `PostToolUse` / `PostToolUseFailure` hooks (`walls` ledger) and forwards to the bridge | `{}` |
 | Stop | Runs trusted `Stop` / `SubagentStop` gates (`strays`, `handback`, `scratch`, `walls`, `shellreaper`), then notification ("Antigravity - Done") and `boundedRepoReminder` (`sync-hook.js`) | `{decision: "continue", reason}` for a Stop gate block or queued Telegram input |
 
 A loop-guard **warning** outputs `{decision: "ask"}` on PreToolUse (never empty `{}`, which `agy`
-treats as a denial, and never `allow`, which would skip the user's permission prompt for non-door
-commands). The warning text is stashed and injected on the next PreInvocation.
+treats as a denial, and never `allow` on its own: only Claude's allow rows or a door grant that). The warning text is stashed and injected on the next PreInvocation.
 
 Only top-level interactive **main sessions** (`isAgyMainSession`: `is_internal !== true` in
 `conversation_metadata.json`, `presence/<id>.lock` present, not in `.gemini/antigravity-cli/worktrees/`,

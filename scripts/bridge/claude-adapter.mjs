@@ -6,12 +6,11 @@
 //       register {token, sessionId, cwd}, reply {text}, permission_request {...}
 //       <- inbound {text, user, userId}, permission {request_id, behavior}
 //   - bridge-hook.js makes one-shot calls: mirror {token, sessionId, kind, text|state}
-//     (kind prompt | final | answer | activity; a final may answer {deliver: [{text, user}]}), and question {token, sessionId, questions, wait},
-//     answered at once: {posted: true} for a Telegram-started turn (its answer comes as the next message), else {answers: null}
+//     (kind prompt | final | activity; a final may answer {deliver: [{text, user}]}). A Claude session
+//     never asks through a dialog (AskUserQuestion is denied, user ruling 2026-11-29): a question is reply text.
 // and it emits the host-neutral events every adapter emits (see daemon.mjs):
 //   up {id, cwd, backlog}, prompt {id, text}, final {id, text},
-//   approval {id, ref, summary, answerable}, question {id, ref, questions, answerable},
-//   question-resolved {id, ref}, down {id}.
+//   approval {id, ref, summary, answerable}, down {id}.
 // One channel = one claude process, keyed by the conversation id it started with. Its socket
 // is the only liveness signal: it closes exactly when the process exits (SessionEnd also fires
 // on in-process /clear and /resume, so it proves nothing). Session state is driven by hook
@@ -64,9 +63,6 @@ const NESTED = 'nested';   // #mirror's answer for a nested session's call
 const BORN_SLACK_MS = 60000;
 const WAITING = new Set(['waiting-approval', 'waiting-input']);
 const STATES = new Set(['running', 'idle', 'waiting-approval', 'waiting-input']);
-// The messages a posted question sends the session: its answer from Telegram, or why there is none.
-const QUESTION_ANSWERED = 'Answer from Telegram to the question you asked:';
-const QUESTION_UNSHOWN = 'The question you asked could not be shown on Telegram. Ask it again in plain text.';
 
 const CONTINUED_TAIL_BYTES = 64 * 1024;   // the record is appended when the conversation moves on
 
@@ -149,7 +145,7 @@ export class ClaudeAdapter extends EventEmitter {
     this.agent = 'claude';
     this.token = token;
     this.now = now;
-    // sessionId -> { peer, socket, ids, sent, approvals, questions, claudePid, remoteTurn, localQuestion, activity, transcript }
+    // sessionId -> { peer, socket, ids, sent, approvals, claudePid, remoteTurn, activity, transcript }
     // ids: every conversation id seen in this process; each id belongs to at most one session.
     // transcript: its JSONL path (from the channel, then the hooks), read for `continued-in`.
     this.sessions = new Map();
@@ -237,10 +233,10 @@ export class ClaudeAdapter extends EventEmitter {
           // A turn may be in flight when the bridge restarts: with no prompt seen by this
           // daemon, assume a human turn, so its answer is mirrored rather than lost.
           this.#claim(sessionId, null);
-          this.sessions.set(sessionId, { peer, socket, ids: new Set([...(previous?.ids ?? []), sessionId]), sent: previous?.sent ?? new Set(), approvals: new Set(), questions: new Map(),
+          this.sessions.set(sessionId, { peer, socket, ids: new Set([...(previous?.ids ?? []), sessionId]), sent: previous?.sent ?? new Set(), approvals: new Set(),
             claudePid: Number(p.claudePid) || null, inbound: p.inbound !== false, thirdParty: p.thirdParty === true,
             // Messages queued for this id survive a daemon restart and the process's own exit (queueDir).
-            queued: previous?.queued ?? this.#loadQueue(sessionId), localQuestion: previous?.localQuestion ?? false,
+            queued: previous?.queued ?? this.#loadQueue(sessionId),
             remoteTurn: previous?.remoteTurn ?? false, activity: previous?.activity, transcript: transcript ?? previous?.transcript ?? null, tasks: previous?.tasks ?? new ActivityBoard(),
             // When this claude process started (its channel starts with it): no task of an earlier one runs.
             bornAt: Number.isFinite(p.startedAt) ? p.startedAt : previous?.bornAt ?? null,
@@ -262,7 +258,7 @@ export class ClaudeAdapter extends EventEmitter {
         if (method === 'mirror') {
           if (!this.#tokenOk(p.token)) throw unauthorized();
           const bad = () => Object.assign(new Error('bad kind'), { code: -32602 });
-          if (!['prompt', 'final', 'answer', 'activity'].includes(p.kind)) throw bad();
+          if (!['prompt', 'final', 'activity'].includes(p.kind)) throw bad();
           if (p.kind === 'activity' && !STATES.has(p.state)) throw bad();
           const r = this.#mirror({ ...ids(p), ...(Number.isFinite(p.at) ? { at: p.at } : {}), ...(p.replay === true ? { replay: true } : {}), kind: p.kind,
             ...(p.status === 'failed' ? { status: 'failed' } : {}), ...(p.kind === 'activity' ? { state: p.state } : {}), text: String(p.text ?? ''),
@@ -271,10 +267,6 @@ export class ClaudeAdapter extends EventEmitter {
             ...(parseTask(p.task) ? { task: parseTask(p.task) } : {}) });
           // routed: false -- no channel can take it yet: the hook's spool delivers it once one can.
           return { ok: true, routed: r !== false && r !== NESTED, ...(r === NESTED ? { nested: true } : {}), ...(Array.isArray(r) ? { deliver: r } : {}) };
-        }
-        if (method === 'question') {
-          if (!this.#tokenOk(p.token)) throw unauthorized();
-          return this.#question(ids(p), p);
         }
         // An attachment for any agent's session. With the runtime token it names its session
         // (`agent`, `sessionId`: a CLI such as send-attachment.mjs); without, it is this
@@ -343,8 +335,6 @@ export class ClaudeAdapter extends EventEmitter {
     // This invalidates bridge controls; it does not claim Claude accepted a verdict.
     for (const ref of session.approvals) this.emit('approval-resolved', { id, ref, reason: 'correlation-withdrawn' });
     session.approvals.clear();
-    for (const ref of session.questions.keys()) this.emit('question-resolved', { id, ref });
-    session.questions.clear();
     this.#emitStatus(id);
   }
 
@@ -419,37 +409,6 @@ export class ClaudeAdapter extends EventEmitter {
     for (const [id, s] of this.sessions) if (id !== owner) s.ids.delete(convId);
   }
 
-  /**
-   * An AskUserQuestion the PreToolUse hook reports, answered at once (every hook < 5 s). In a
-   * turn started from Telegram it is posted there to be answered (`posted`: the hook denies the
-   * terminal dialog and the model ends its turn); the tapped answer reaches the session as its
-   * next message (answerQuestion). In a turn typed locally it is posted as information and the
-   * terminal dialog shows.
-   */
-  #question(route, p) {
-    const id = this.#route(route);
-    const s = id && this.sessions.get(id);
-    if (!s) return { answers: null };
-    this.#learnTranscript(id, route.transcriptPath);
-    const questions = (Array.isArray(p.questions) ? p.questions : []).map((q, i) => ({
-      id: String(i), header: String(q?.header ?? ''), question: String(q?.question ?? ''),
-      isOther: true, isSecret: false, multiSelect: q?.multiSelect === true,
-      options: Array.isArray(q?.options) ? q.options.map((o) => ({ label: String(o?.label ?? ''), description: String(o?.description ?? '') })) : null,
-    }));
-    if (!questions.length) return { answers: null };
-    const ref = crypto.randomBytes(12).toString('hex');
-    s.activity = 'waiting-input'; s.stateAt = this.now(); s.waitText = questions.map((q) => q.question).filter(Boolean).join(' / ');
-    this.#emitStatus(id);
-    if (!(p.wait === true && s.remoteTurn)) {
-      s.localQuestion = true;   // its answer, given in the terminal, is mirrored by PostToolUse
-      this.emit('question', { id, ref, questions, answerable: false });
-      return { answers: null };
-    }
-    s.questions.set(ref, { questions });
-    this.emit('question', { id, ref, questions, answerable: true });
-    return { posted: true };
-  }
-
   #mirror(m) {
     const id = this.#route(m);
     // No channel takes it: a nested session's (not mirrored), or one not registered yet -- the
@@ -479,11 +438,6 @@ export class ClaudeAdapter extends EventEmitter {
     if (m.kind === 'activity') {
       // A Notification saying what it waits for; a channel permission request already posted it.
       if (m.text.trim() && !(m.state === 'waiting-approval' && s.approvals.size)) this.emit('notice', { id, text: m.text, alert: true });
-      return true;
-    }
-    if (m.kind === 'answer') {
-      if (s.localQuestion && m.text.trim()) this.emit('notice', { id, text: `answered locally: ${m.text}` });
-      s.localQuestion = false;
       return true;
     }
     // A prompt opens a new turn. Envelope prompts (harness/plugin injections) are not shown,
@@ -567,25 +521,6 @@ export class ClaudeAdapter extends EventEmitter {
   }
 
   #emitStatus(id) { this.emit('status', { id, ...this.statusSnapshot(id) }); }
-
-  /** Answer a posted question: `answers` maps question id -> chosen strings; the session gets them as its next message. */
-  answerQuestion(ref, answers, id) {
-    const s = this.sessions.get(id);
-    const q = s?.questions.get(ref);
-    if (!q || !answers || q.questions.some((x) => !answers[x.id]?.length)) return false;
-    s.questions.delete(ref);
-    const lines = q.questions.map((x) => `${x.question} -> ${[].concat(answers[x.id]).map(String).join(', ')}`);
-    this.inject(id, `${QUESTION_ANSWERED}\n${lines.join('\n')}`, '').catch(() => {});
-    return true;
-  }
-
-  /** The question could not be offered on Telegram: the session is told to ask it in the terminal. */
-  releaseQuestion(ref, id) {
-    const s = this.sessions.get(id);
-    if (!s?.questions.delete(ref)) return false;
-    this.inject(id, QUESTION_UNSHOWN, '').catch(() => {});
-    return true;
-  }
 
   answerApproval(ref, allow, id) {
     const s = this.sessions.get(id);

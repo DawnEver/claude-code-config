@@ -13,6 +13,9 @@
 //                                                      (code alone also deploys from CI on push)
 //   node scripts/dashboard/deploy.mjs usage-db     create the usage store (D1 `agents-usage`) if missing, bind it in
 //                                                      wrangler.jsonc, apply its migrations (docs/usage.md)
+//   node scripts/dashboard/deploy.mjs provider-backfill  once, after the deploy that applies migration 0007: resolve the
+//                                                      provider of every turn stored as 'unknown' (turn-provider.mjs,
+//                                                      this machine's provider cache) and write it (docs/usage.md "Provider")
 //   node scripts/dashboard/deploy.mjs test-alert   send a `test` alert as the dashboard bot to every allowed user,
 //                                                      through the Worker's own sender (notify.mjs), with this
 //                                                      machine's bot token: does the alert chat reach you?
@@ -28,6 +31,7 @@ import { fileURLToPath } from 'url';
 import { isMain } from '../shared/is-main.mjs';
 import { prepareSpawn } from '../runtime/win-spawn.mjs';
 import { readMachineName } from '../shared/machine.mjs';
+import { providerResolver } from '../shared/turn-provider.mjs';
 import { readMergedEnvSettings, LOCAL_ENV_SETTINGS_PATH } from '../shared/config.mjs';
 import { writePrivateFile, bridgeAllowlist } from '../bridge/context.mjs';
 import { ENV_SETTINGS_PATH } from '../shared/config.mjs';
@@ -95,6 +99,33 @@ function usageDb() {
   fs.writeFileSync(WRANGLER, bindUsageDb(fs.readFileSync(WRANGLER, 'utf8'), db.uuid));
   wrangler(['d1', 'migrations', 'apply', USAGE_DB, '--remote', '--config', WRANGLER], { stdio: 'inherit' });
   console.log(`${USAGE_DB} (${db.uuid}) bound in wrangler.jsonc and migrated; deploy to serve it`);
+}
+
+const sqlText = (v) => `'${String(v).replace(/'/g, "''")}'`;
+
+/**
+ * The backfill's UPDATEs for the stored (agent, model) pairs still 'unknown', by `resolve` (turn-provider.mjs):
+ * a pair that resolves to 'unknown' again is left as it is. Each UPDATE moves its rows' usage_hours share (migration 0007).
+ */
+export const providerBackfillSql = (pairs, resolve) => pairs
+  .map(({ agent, model }) => [agent, model, resolve({ agent, model })]).filter(([, , p]) => p !== 'unknown')
+  .map(([agent, model, p]) => `UPDATE turns SET provider = ${sqlText(p)} WHERE provider = 'unknown' AND agent = ${sqlText(agent)} AND model = ${sqlText(model)};`)
+  .join('\n');
+
+function providerBackfill() {
+  const resolve = providerResolver();
+  // A refused catalogue would store every model as its agent's vendor, and nothing would revisit it.
+  if (resolve.error) throw new Error(`provider-backfill needs the provider catalogue: ${resolve.error}`);
+  const [{ results: pairs }] = JSON.parse(wrangler(['d1', 'execute', USAGE_DB, '--remote', '--json', '--config', WRANGLER,
+    '--command', "SELECT DISTINCT agent, model FROM turns WHERE provider = 'unknown'"]));
+  const sql = providerBackfillSql(pairs, resolve);
+  if (!sql) return console.log(`no stored turn is 'unknown' with a resolvable provider (${pairs.length} pairs checked)`);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-backfill-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'backfill.sql'), sql);
+    wrangler(['d1', 'execute', USAGE_DB, '--remote', '--config', WRANGLER, '--file', path.join(dir, 'backfill.sql')], { stdio: 'inherit' });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  console.log(`provider resolved for ${sql.split('\n').length} of ${pairs.length} (agent, model) pairs`);
 }
 
 /**
@@ -182,7 +213,8 @@ export async function main([cmd] = process.argv.slice(2)) {
   if (cmd === 'set-menu') return setMenu();
   if (cmd === 'test-alert') return testAlert();
   if (cmd === 'usage-db') return usageDb();
-  throw new Error('usage: deploy.mjs host-token | deploy | usage-db | set-menu | test-alert');
+  if (cmd === 'provider-backfill') return providerBackfill();
+  throw new Error('usage: deploy.mjs host-token | deploy | usage-db | provider-backfill | set-menu | test-alert');
 }
 
 // exitCode, not exit(): exiting with fetch sockets still open trips a libuv assertion on Windows.

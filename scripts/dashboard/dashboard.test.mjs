@@ -79,7 +79,7 @@ test('schema: whitelists fields, derives a Topic link, never forwards the chat i
     session({ id: 's3', status: 'bogus' }), session({ id: 's4', status: 'unknown' }), session({ agent: 'gpt' }), session()] }));
   assert.equal(p.sessions.length, 4, 'unknown agent and duplicate dropped');
   assert.deepEqual(p.sessions.slice(2).map((s) => s.status), ['unknown', 'unknown'], 'a live session whose state is not known yet stays listed');
-  assert.deepEqual(Object.keys(p.sessions[0]).sort(), ['account', 'agent', 'branch', 'id', 'lastActivityAt', 'lastPostAt', 'mention', 'name', 'posted', 'project', 'provider', 'repo', 'seat', 'status', 'topic', 'unread']);
+  assert.deepEqual(Object.keys(p.sessions[0]).sort(), ['account', 'agent', 'branch', 'display', 'id', 'lastActivityAt', 'lastPostAt', 'mention', 'name', 'posted', 'project', 'provider', 'repo', 'seat', 'status', 'topic', 'unread']);
   assert.deepEqual(p.sessions[0].topic, { url: 'https://t.me/c/1234567890/77', closed: false });
   assert.equal(p.sessions[1].topic, null);
   assert.equal(topicUrl(-999, 5), null, 'not a supergroup');
@@ -222,7 +222,7 @@ test('style: tokens only in :root, every class in use, inline styles only for ge
   const dir = new URL('./public/', import.meta.url);
   const html = fs.readFileSync(new URL('index.html', dir), 'utf8');
   const app = fs.readFileSync(new URL('app.js', dir), 'utf8');
-  const code = app + fs.readFileSync(new URL('view.mjs', dir), 'utf8') + html.slice(html.indexOf('</style>'));
+  const code = app + fs.readFileSync(new URL('view.mjs', dir), 'utf8') + fs.readFileSync(new URL('shared/vocab.mjs', dir), 'utf8') + html.slice(html.indexOf('</style>'));
   const css = html.slice(html.indexOf('<style>'), html.indexOf('</style>')).replace(/\/\*[\s\S]*?\*\//g, '');
   assert.equal(css.match(/:root\s*\{/g)?.length, 1, 'one :root holds every token');
   const body = css.replace(/:root\s*\{[^}]*\}/, '');
@@ -304,7 +304,7 @@ test('end to end: bridge registry -> push -> gateway -> viewer', async () => {
   let thread = 500;
   const tg = { createForumTopic: async () => ({ message_thread_id: ++thread }), sendMessage: async () => [{ message_id: 1 }],
     editMessageText: async () => {}, editForumTopic: async () => {} };
-  const bridge = new Bridge({ telegram: tg, adapters: [codex], machine: 'host-a', resolveContext: () => ({ project: 'proj', branch: 'main' }),
+  const bridge = new Bridge({ sessionPrs: () => ({}), displayNames: (ids, m) => Object.fromEntries(ids.map(i => [i, `${m} · ${i.replace(":", " · ")}`])), telegram: tg, adapters: [codex], machine: 'host-a', resolveContext: () => ({ project: 'proj', branch: 'main' }),
     config: { projects: { proj: { chatId: -1001234567890 } }, allowedUserIds: [ALICE], idleCloseMinutes: 30, deleteClosedAfterHours: 24 } });
   await bridge.sessionUp('codex', { id: 'thread-1', cwd: '/secret/home/proj' });
   await bridge.prompt('codex:thread-1', 'go');
@@ -922,6 +922,17 @@ test('accounts: a balance two hosts read is one account, the freshest, with both
   assert.deepEqual(r.alerted.size, 0, 'a balance never raises a quota alert');
 });
 
+test('accounts: a host that cannot read a balance shows its error, but never over a reading of another host', () => {
+  const r = new Registry({ hosts: ['host-a', 'host-b'], ttlMs: 60000, now: () => 5000 });
+  const read = [{ key: 'api:deepseek:default', kind: 'balance', provider: 'deepseek', at: 1.7e12, balances: [{ currency: 'CNY', amount: 10 }] }];
+  const keyless = [{ key: 'api:deepseek:default', kind: 'balance', provider: 'deepseek', at: 1.7e12 + 1000, balances: [], error: 'no key u@h in the git credential store' }];
+  r.accept('host-b', parseHostPush(push({ accounts: keyless })));
+  assert.equal(r.snapshot().accounts[0].error, 'no key u@h in the git credential store', 'alone, the error is the account');
+  r.accept('host-a', parseHostPush(push({ accounts: read })));
+  const [one] = r.snapshot().accounts;
+  assert.deepEqual([one.error, one.balances[0].amount, one.hosts], [null, 10, ['host-a', 'host-b']]);
+});
+
 test('forge leases: one host reads a source per interval; a dead host lease lapses; a host that cannot read is skipped', () => {
   let t = 1.7e12;
   const r = new Registry({ hosts: ['a', 'b'], ttlMs: 600000, now: () => t });
@@ -1036,6 +1047,8 @@ test('search: every term in any field, across hosts, sessions, tasks, accounts, 
   assert.ok(kinds('OAUTH').includes('session:OAuth token refresh'), 'case-insensitive, by session name');
   assert.ok(kinds('OAUTH').includes('pull:#42 OAuth token refresh'), 'and the pull request of the same name');
   assert.deepEqual(kinds('migrate'), ['task:npm run migrate'], 'a running command');
+  m.hosts[0].sessions[0].display = 'host-a · claude · c0ffee';
+  assert.ok(kinds('c0ffee').includes('session:OAuth token refresh'), 'by the session display suffix');
   assert.ok(kinds('feature auth').every((k) => /feature\/auth|OAuth/.test(k)), 'every term must match');
   assert.ok(kinds('feature/auth').includes('branch:example/backend-api feature/auth'));
   assert.ok(kinds('alice@example').some((k) => k.startsWith('account:')), 'an account by email');
@@ -1190,4 +1203,9 @@ test('a deploy applies the usage store migrations before it uploads the Worker',
   assert.deepEqual(calls.map((c) => c.slice(0, 3)), [['d1', 'migrations', 'apply'], ['deploy', '--config', calls[1][2]]]);
   assert.ok(calls[0].includes('agents-usage') && calls[0].includes('--remote'));
   assert.ok(calls[1].includes('dash.example') && calls[1].includes('abc1234'));
+});
+
+test('every mock session carries the display the bridge snapshot does', () => {
+  const sessions = mockDashboard(0).hosts.flatMap(h => h.sessions);
+  for (const s of sessions) assert.match(s.display, new RegExp(`^${s.hostId} · ${s.agent} · [0-9a-f]+$`));
 });

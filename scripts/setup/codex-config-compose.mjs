@@ -35,6 +35,8 @@ import {
   CODEX_TOML_START_MARKER as START,
   CODEX_TOML_END_MARKER as END,
 } from './inject-codex-providers.mjs';
+import { CODEX_DEFAULT_MODEL } from '../shared/codex-model.mjs';
+import { CODEX_MAX_THREADS } from '../shared/codex-agents.mjs';
 
 /**
  * Dotted table prefixes Codex writes by itself. Anything under these is machine state and
@@ -276,7 +278,7 @@ export function withShellEnvSet(head = '', vars = {}) {
  * Build the per-host `~/.codex/config.toml`.
  */
 export function composeCodexConfig({ head = '', providersBlock = '', localSections = '' } = {}) {
-  const chunks = [withoutRetiredCodexRootKey(head).trim()];
+  const chunks = [withCodexAgentWidth(withCodexDefaultModel(withoutRetiredCodexRootKey(head))).trim()];
 
   const body = providersBlock.trim();
   if (body) chunks.push([START, body, END].join('\n'));
@@ -289,14 +291,79 @@ export function composeCodexConfig({ head = '', providersBlock = '', localSectio
 
 /** Native Codex retired this root flag. Filter only the local projection, never shared input. */
 export function withoutRetiredCodexRootKey(text = '') {
+  return withoutRootKey(text, 'windows_wsl_setup_acknowledged');
+}
+
+/** The root `model` the text states, or null (a nested `model` key is not the root one). */
+export function rootCodexModel(text = '') {
+  const m = rootKeyLines(text, 'model').map(l => /^\s*["']?model["']?\s*=\s*["']([^"']*)["']/.exec(l)).find(Boolean);
+  return m ? m[1] : null;
+}
+
+/**
+ * The repo declares the default Codex model once (scripts/shared/codex-model.mjs); the host
+ * projection states it at the root, replacing whatever root `model` the shared head carries.
+ */
+export function withCodexDefaultModel(text = '', model = CODEX_DEFAULT_MODEL) {
+  return `model = ${tomlStr(model)}\n${withoutRootKey(text, 'model').replace(/^\n+/, '')}`;
+}
+
+// Codex reads the cap under either spelling; `max_threads` is its alias.
+const AGENTS = 'agents';
+const AGENT_CAP_KEY = 'max_concurrent_threads_per_session';
+const agentCapLine = /^\s*["']?(?:max_concurrent_threads_per_session|max_threads)["']?\s*=\s*(\d+)/;
+
+/** The `[agents]` table's line range (header .. before the next header), or null. */
+function agentsRegion(lines) {
+  const start = lines.findIndex(l => parseHeader(l) === AGENTS);
+  if (start < 0) return null;
+  let end = lines.findIndex((l, i) => i > start && parseHeader(l) !== null);
+  if (end < 0) end = lines.length;
+  return { start, end };
+}
+
+/** The concurrent agent-thread cap `[agents]` states, or null. */
+export function codexAgentThreads(text = '') {
+  const lines = String(text).split('\n');
+  const r = agentsRegion(lines);
+  if (!r) return null;
+  const m = lines.slice(r.start + 1, r.end).map(l => agentCapLine.exec(l)).find(Boolean);
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * The repo declares the seat's agent width once (scripts/shared/codex-agents.mjs); the host
+ * projection states it in `[agents]`, replacing either spelling the shared head carries.
+ */
+export function withCodexAgentWidth(text = '', threads = CODEX_MAX_THREADS) {
+  const lines = String(text).replace(/\s+$/, '').split('\n');
+  const ours = `${AGENT_CAP_KEY} = ${threads}`;
+  const r = agentsRegion(lines);
+  if (r) {
+    const body = lines.slice(r.start + 1, r.end).filter(l => !agentCapLine.test(l));
+    while (body.length && !body[body.length - 1].trim()) body.pop();
+    const gap = r.end < lines.length ? [''] : [];
+    lines.splice(r.start + 1, r.end - r.start - 1, ours, ...body, ...gap);
+  } else {
+    lines.push('', `[${AGENTS}]`, ours);
+  }
+  return lines.join('\n').replace(/^\n+/, '') + '\n';
+}
+
+const withoutRootKey = (text, key) => scanRootKey(text, key).kept.join('\n');
+const rootKeyLines = (text, key) => scanRootKey(text, key).removed;
+
+/** Split root-level `key = ...` lines from the rest, tracking strings/collections so data is never touched. */
+function scanRootKey(text, key) {
+  const keyLine = new RegExp(`^\\s*(?:${key}|"${key}"|'${key}')\\s*=`);
   let root = true, quote = null, depth = 0, removing = false;
-  const kept = [];
+  const kept = [], removed = [];
   for (const line of String(text).split('\n')) {
     if (!quote && depth === 0) {
       if (/^\s*\[/.test(line)) root = false;
-      removing = root && /^\s*(?:windows_wsl_setup_acknowledged|"windows_wsl_setup_acknowledged"|'windows_wsl_setup_acknowledged')\s*=/.test(line);
+      removing = root && keyLine.test(line);
     }
-    if (!removing) kept.push(line);
+    (removing ? removed : kept).push(line);
     // Track strings/collections so a same-named key inside data is never treated as root.
     for (let i = 0; i < line.length; i++) {
       const char = line[i];
@@ -311,5 +378,5 @@ export function withoutRetiredCodexRootKey(text = '') {
       else if (char === ']' || char === '}') depth--;
     }
   }
-  return kept.join('\n');
+  return { kept, removed };
 }

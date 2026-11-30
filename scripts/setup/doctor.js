@@ -27,10 +27,13 @@ import { execFileSync, spawn } from 'child_process';
 import { createHash } from 'crypto';
 import { isMain } from '../shared/is-main.mjs';
 import { inspectCodexHooks } from './codex-hooks.mjs';
-import { inspectAgyConfig, agyInstalled } from './agy-config.mjs';
+import { inspectAgyConfig, agyInstalled, untrustedWorkspaces } from './agy-config.mjs';
+import { readMachineRepos } from '../shared/machine-repos.mjs';
 import { readMarketDir } from '../shared/market-dir.mjs';
 import { inspectProtectedPluginCaches, inspectPluginCacheLock } from './update-codex-plugins.mjs';
-import { withoutRetiredCodexRootKey } from './codex-config-compose.mjs';
+import { withoutRetiredCodexRootKey, rootCodexModel, codexAgentThreads } from './codex-config-compose.mjs';
+import { CODEX_LANE_WIDTH, CODEX_MAX_THREADS } from '../shared/codex-agents.mjs';
+import { CODEX_DEFAULT_MODEL } from '../shared/codex-model.mjs';
 import { SYNC_PAYLOAD_FILES } from '../shared/sync-dir.mjs';
 import { hooksDrift } from './settings-hooks.mjs';
 import { readMachineName, MACHINE_PATH, MACHINE_FIX_CMD } from '../shared/machine.mjs';
@@ -200,8 +203,8 @@ export function checkPayloadShape(syncDir, repoRoot = sourceDir, files = SYNC_PA
       // older wiring runs scripts the repo has since moved past.
       const drifted = hooksDrift(live, template);
       if (drifted.length) {
-        out.push(finding('FAIL', 'payload-hooks-drift', `claude_settings.json hooks differ from the template: ${drifted.join(', ')}`,
-          'the template owns the hooks; apply them: node ~/.claude/scripts/setup/settings-hooks.mjs --apply'));
+        out.push(finding('FAIL', 'payload-hooks-drift', `claude_settings.json hooks or deny rows differ from the template: ${drifted.join(', ')}`,
+          'the template owns the hooks and the deny floor; apply them: node ~/.claude/scripts/setup/settings-hooks.mjs --apply'));
       }
     }
     // Only the template's shape is required: the payload is the user's own file and may
@@ -560,6 +563,37 @@ export function checkRetiredCodexRootKey({ configPath = path.join(codexDir, 'con
     'fix: node scripts/setup/setup.js (recompose this host config; shared payload remains unchanged)')];
 }
 
+// The default Codex model is declared once (scripts/shared/codex-model.mjs). Read-only: a
+// composed host file stating another model is stale (setup recomposes it); a synced payload
+// stating one carries a dead second statement the composition overrides.
+export function checkCodexModel({ configPath = path.join(codexDir, 'config.toml'), payloadPath = null } = {}) {
+  const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
+  const out = [];
+  const host = read(configPath);
+  const hostModel = host === null ? CODEX_DEFAULT_MODEL : rootCodexModel(host);
+  if (hostModel !== CODEX_DEFAULT_MODEL) out.push(finding('FAIL', 'codex-model',
+    `${configPath} states model ${hostModel ?? '(none)'}; the declared default is ${CODEX_DEFAULT_MODEL}`,
+    'fix: node scripts/setup/setup.js (recomposes the host config from scripts/shared/codex-model.mjs)'));
+  const payload = payloadPath && read(payloadPath);
+  const pinned = payload ? rootCodexModel(payload) : null;
+  if (pinned) out.push(finding('WARN', 'codex-model',
+    `${payloadPath} states model ${pinned}; composition overrides it with ${CODEX_DEFAULT_MODEL} (scripts/shared/codex-model.mjs)`,
+    'the line is dead: delete it from the synced payload, or change scripts/shared/codex-model.mjs to move the default'));
+  return out;
+}
+
+// The seat's agent width is declared once (scripts/shared/codex-agents.mjs). Read-only: a
+// composed host file stating another cap, or none (Codex's own default), is stale.
+export function checkCodexAgentWidth({ configPath = path.join(codexDir, 'config.toml') } = {}) {
+  let text;
+  try { text = fs.readFileSync(configPath, 'utf8'); } catch { return []; }
+  const threads = codexAgentThreads(text);
+  if (threads === CODEX_MAX_THREADS) return [];
+  return [finding('FAIL', 'codex-agent-width',
+    `${configPath} caps agents at ${threads ?? 'the Codex default'}; the declared width is ${CODEX_LANE_WIDTH} lanes (${CODEX_MAX_THREADS} threads)`,
+    'fix: node scripts/setup/setup.js (recomposes [agents] from scripts/shared/codex-agents.mjs); a running Codex reads it on restart')];
+}
+
 // The fleet's bridge config is shared, but each host needs its OWN bot (one getUpdates
 // consumer per token). A host that never got one is silently absent from Telegram.
 export function checkBridgeHost({ sharedPath = path.join(HOME, '.claude', 'claude_env_settings.json'),
@@ -769,7 +803,8 @@ export function runChecks({ syncDir = getSyncDir(), repoRoot = sourceDir, home =
     ...checkNativeCodexHooks({ codexHome: home === HOME ? codexDir : path.join(home, '.codex'), scriptsDir: path.join(home, '.claude', 'scripts') }),
     ...checkProtectedCodexCaches({ codexHome: home === HOME ? codexDir : path.join(home, '.codex') }),
     ...checkPluginCacheLock({ codexHome: home === HOME ? codexDir : path.join(home, '.codex') }),
-    ...checkAgyConfig({ agyHome: path.join(home, '.gemini', 'config'), scriptsDir: path.join(home, '.claude', 'scripts'), marketDir: market.dir }),
+    ...checkAgyConfig({ agyHome: path.join(home, '.gemini', 'config'), scriptsDir: path.join(home, '.claude', 'scripts'), marketDir: market.dir,
+      repos: home === HOME ? readMachineRepos().repos : null }),
     ...content,
     ...checkMachineName(path.join(home, '.claude', 'machine.json')),
     ...checkBridgeRevision({ runtimeFile: path.join(home, '.claude', 'bridge', 'runtime.json'), repoRoot }),
@@ -782,12 +817,16 @@ export function runChecks({ syncDir = getSyncDir(), repoRoot = sourceDir, home =
     ...checkCodexShellEnv({ machine: readMachineName(path.join(home, '.claude', 'machine.json')),
       configPath: path.join(home === HOME ? codexDir : path.join(home, '.codex'), 'config.toml') }),
     ...checkRetiredCodexRootKey({ configPath: path.join(home === HOME ? codexDir : path.join(home, '.codex'), 'config.toml') }),
+    ...checkCodexModel({ configPath: path.join(home === HOME ? codexDir : path.join(home, '.codex'), 'config.toml'),
+      payloadPath: syncDir ? path.join(syncDir, 'codex_config.toml') : null }),
+    ...checkCodexAgentWidth({ configPath: path.join(home === HOME ? codexDir : path.join(home, '.codex'), 'config.toml') }),
   ];
 }
 
 // agy's hooks.json / plugins.json are merged, not linked, so the link table cannot see a lost
 // managed part; like Codex, an installed hook that never ran is a silent gap.
-export function checkAgyConfig({ agyHome = agyDir, scriptsDir = path.join(claudeDir, 'scripts'), marketDir = null } = {}) {
+export function checkAgyConfig({ agyHome = agyDir, scriptsDir = path.join(claudeDir, 'scripts'), marketDir = null, repos = null,
+  settingsFile = path.join(path.dirname(agyHome), 'antigravity-cli', 'settings.json') } = {}) {
   if (!agyInstalled(agyHome)) return [];
   const state = inspectAgyConfig({ agyDir: agyHome, scriptsDir, marketDir });
   const fix = 'run setup (it merges the managed parts and preserves user entries)';
@@ -795,6 +834,8 @@ export function checkAgyConfig({ agyHome = agyDir, scriptsDir = path.join(claude
   if (!state.installed) out.push(finding('FAIL', 'agy-native-hooks', 'agy hooks.json lacks the current cc-config hook', fix));
   if (!state.mcpClean) out.push(finding('FAIL', 'agy-mcp', 'agy mcp_config.json still carries the legacy session-bridge server', fix));
   if (!state.plugins) out.push(finding('FAIL', 'agy-plugins', 'agy plugins.json lacks the current cc-market entry', fix));
+  const untrusted = repos ? untrustedWorkspaces({ settingsFile, repos }) : [];
+  if (untrusted.length) out.push(finding('FAIL', 'agy-trust', `agy trustedWorkspaces lacks declared checkouts: ${untrusted.join(', ')}`, fix));
   if (state.installed && !state.executed) out.push(finding('WARN', 'agy-native-hooks', 'agy hooks are installed but their execution has not been observed',
     `not observed: ${Object.entries(state.events).filter(([, v]) => !v.executed).map(([name]) => name).join(', ')}; start an agy session`));
   return out;

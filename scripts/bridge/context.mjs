@@ -10,7 +10,6 @@ import path from 'path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'child_process';
-import { balanceEntries } from './balances.mjs';
 import { forgeSources } from './forges.mjs';
 import { hpcConfig } from './hpc.mjs';
 import { repoKey } from '../shared/repo-key.mjs';
@@ -50,6 +49,16 @@ export function bridgeSourceRevision(repoRoot = fileURLToPath(new URL('../../', 
 export const BRIDGE_DEFAULTS = { idleCloseMinutes: 30, deleteClosedAfterHours: 24, codexSources: ['cli', 'vscode'] };
 
 const nonNegative = (v, dflt) => (typeof v === 'number' && v >= 0 ? v : dflt);
+
+/**
+ * The configured API balance accounts (`bridge.balances: [{provider, label?, keyUsername?}]`, never a key), valid
+ * ones only: ai-lab reads each (`python -m ai_lab.usage read --balance`, docs/dashboard.md "Accounts").
+ */
+export function balanceEntries(raw) {
+  return (Array.isArray(raw) ? raw : []).filter((e) => typeof e?.provider === 'string')
+    .map((e) => ({ provider: e.provider, label: typeof e.label === 'string' ? e.label : null,
+      keyUsername: typeof e.keyUsername === 'string' ? e.keyUsername : null }));
+}
 
 /**
  * Normalized bridge config.

@@ -12,7 +12,29 @@ import {
   CODEX_TOML_START_MARKER,
   CODEX_TOML_END_MARKER,
   withoutRetiredCodexRootKey,
+  rootCodexModel,
 } from './codex-config-compose.mjs';
+import { readFileSync } from 'node:fs';
+import { CODEX_DEFAULT_MODEL } from '../shared/codex-model.mjs';
+import { CODEX_MAX_THREADS } from '../shared/codex-agents.mjs';
+
+const TEMPLATE = readFileSync(new URL('../../codex_config.template.toml', import.meta.url), 'utf8');
+
+test('the Codex default model is declared once: the template states none, composition states the declaration', () => {
+  assert.equal(CODEX_DEFAULT_MODEL, 'gpt-6.2-sol'); // user ruling 2026-11-29
+  assert.equal(rootCodexModel(TEMPLATE), null, 'codex_config.template.toml must not state a root model');
+  assert.equal(rootCodexModel(composeCodexConfig({ head: TEMPLATE })), CODEX_DEFAULT_MODEL);
+});
+
+test('planted: a head still stating another model is detected and overridden, nested model keys untouched', () => {
+  const head = 'model = "gpt-6.1-sol"\n[profiles.fast]\nmodel = "mini"\n';
+  assert.equal(rootCodexModel(head), 'gpt-6.1-sol');
+  const out = composeCodexConfig({ head });
+  assert.equal(rootCodexModel(out), CODEX_DEFAULT_MODEL);
+  assert.doesNotMatch(out, /6.1/);
+  assert.ok(out.includes('[profiles.fast]\nmodel = "mini"'));
+  assert.equal(composeCodexConfig({ head: out }), out);
+});
 
 test('local composition omits the retired root WSL flag without changing nested keys or string data', () => {
   const key = 'windows_wsl_setup_acknowledged';
@@ -213,7 +235,10 @@ test('composeCodexConfig: round-trips through split without drifting', () => {
 test('composeCodexConfig: omits the marker block entirely when there are no providers', () => {
   const out = composeCodexConfig({ head: 'model = "x"\n', providersBlock: '', localSections: '' });
   assert.doesNotMatch(out, /setup-managed/);
-  assert.equal(out.trim(), 'model = "x"');
+  assert.equal(out.trim(), `model = "${CODEX_DEFAULT_MODEL}"
+
+[agents]
+max_concurrent_threads_per_session = ${CODEX_MAX_THREADS}`);
 });
 
 test('composeCodexConfig: a host with no local sections yields no trailing noise', () => {
@@ -277,4 +302,20 @@ test('withShellEnvSet: merges into an inline set = { ... }', () => {
   assert.doesNotMatch(out, /\[shell_environment_policy\.set\]/);
   assert.match(out, /^set = \{ FOO = "1", HARNESS_AGENT = "codex" \}$/m);
   assert.match(out, /inherit = "all"/);
+});
+
+test('the Codex agent width is declared once: composition states it in [agents], replacing the head\'s and its alias', async () => {
+  const { codexAgentThreads } = await import('./codex-config-compose.mjs');
+  const { CODEX_LANE_WIDTH, CODEX_MAX_THREADS } = await import('../shared/codex-agents.mjs');
+  assert.equal(CODEX_MAX_THREADS, CODEX_LANE_WIDTH + 1, 'the root thread counts against the cap');
+  assert.equal(codexAgentThreads(TEMPLATE), null, 'codex_config.template.toml must not state the agent cap');
+  assert.equal(codexAgentThreads(composeCodexConfig({ head: TEMPLATE })), CODEX_MAX_THREADS);
+  const head = '[agents]\nmax_threads = 4\nmax_depth = 2\n[agents.reviewer]\nmax_concurrent_threads_per_session = 9\n';
+  assert.equal(codexAgentThreads(head), 4, 'max_threads is Codex\'s alias of max_concurrent_threads_per_session');
+  const out = composeCodexConfig({ head });
+  assert.equal(codexAgentThreads(out), CODEX_MAX_THREADS);
+  assert.doesNotMatch(out, /max_threads = 4/);
+  assert.match(out, /max_depth = 2/);
+  assert.ok(out.includes('[agents.reviewer]\nmax_concurrent_threads_per_session = 9'), 'a role table is not the cap');
+  assert.equal(composeCodexConfig({ head: out }), out);
 });

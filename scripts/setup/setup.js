@@ -11,9 +11,10 @@ import { refreshProviderCache } from './provider-setup.mjs';
 import { buildOwnEnv } from './own-env.mjs';
 import { composeCodexConfigFile } from './codex-config-file.mjs';
 import { installCodexHooks } from './codex-hooks.mjs';
-import { installAgyConfig, installAgyStatusLine, agyInstalled } from './agy-config.mjs';
+import { installAgyConfig, installAgyStatusLine, installAgyTrustedWorkspaces, agyInstalled } from './agy-config.mjs';
 import { isMain } from '../shared/is-main.mjs';
 import { readMarketDir } from '../shared/market-dir.mjs';
+import { readMachineRepos } from '../shared/machine-repos.mjs';
 import { resolveCodexHome } from '../shared/codex-home.mjs';
 import { readBridgeConfig } from '../bridge/context.mjs';
 import { planService, runAction, SERVICE_NAME } from '../bridge/install-service.mjs';
@@ -639,14 +640,16 @@ export function setup(options = {}) {
     console.log(`ERR   .venv - ${env.error}`);
     counters.errors++;
   } else {
-    console.log('SYNC  .venv - cc-config own environment matches uv.lock');
+    console.log('SYNC  .venv - cc-config own environment matches uv.lock (built beside, link repointed)');
   }
 
   // The provider catalogue is ai-lab's: copy it into ~/.claude/provider-cache.json, the only
   // thing a launcher reads (scripts/shared/provider-cache.mjs). Before the codex artifacts,
   // which derive from it.
-  const cache = refreshProviderCache();
-  if (cache.error) {
+  const cache = refreshProviderCache({ env });
+  if (cache.skipped) {
+    console.log(`SKIP  provider-cache.json - ${cache.skipped}`);
+  } else if (cache.error) {
     console.log(`ERR   provider-cache.json - ${cache.error}`);
     counters.errors++;
   } else {
@@ -679,7 +682,7 @@ export function setup(options = {}) {
       ? `could not parse JSON: ${artifacts.error.message}`
       : 'not found; skipping codex artifact generation'}`);
     counters.errors++;
-  } else if (artifacts.cache !== 'ok') {
+  } else if (artifacts.cache !== 'ok' && !cache.skipped) {
     console.log(`ERR   codex artifacts - ${artifacts.cache}`);
     counters.errors++;
   } else if (artifacts.models.status === 'updated') {
@@ -752,7 +755,8 @@ export function setup(options = {}) {
   // cc-market: Claude installs it from GitHub into ~/.claude/plugins/marketplaces; the development
   // checkout is the family repo the machine file declares ([repos] cc-market), never a clone here.
   console.log('\n--- Plugins (cc-market) ---');
-  const market = readMarketDir();
+  const machine = readMachineRepos();
+  const market = readMarketDir({ read: () => machine });
   if (market.dir) console.log(`OK    cc-market checkout - ${market.dir}`);
   else console.log(`NOTE  ${market.why}`);
   // Note: plugin enablement + the cc-market marketplace live in claude_settings.template.json,
@@ -793,6 +797,12 @@ export function setup(options = {}) {
       const line = installAgyStatusLine({ scriptsDir: path.join(claudeDir, 'scripts') });
       console.log(line.status === 'skipped' ? `SKIP  agy statusLine - ${line.why}` : `OK    agy statusLine ${line.status}`);
     } catch (err) { console.log(`ERR   agy statusLine: ${err.message}`); counters.errors++; }
+    // The checkouts the machine file declares are the workspaces agy trusts, as Claude works in them.
+    if (machine.repos) try {
+      const trust = installAgyTrustedWorkspaces({ repos: machine.repos });
+      console.log(`OK    agy trustedWorkspaces ${trust.status}${trust.added.length ? ` (+${trust.added.length} declared checkouts)` : ''} (user entries preserved)`);
+    } catch (err) { console.log(`ERR   agy trustedWorkspaces: ${err.message}`); counters.errors++; }
+    else console.log(`NOTE  agy trustedWorkspaces not composed: ${machine.why}`);
   }
 
   console.log('\n--- CLI Wrappers ---');

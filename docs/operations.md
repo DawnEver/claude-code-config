@@ -18,7 +18,8 @@ were `async` run beside the others (the PreToolUse bridge edge) or in one detach
 tool call costs two node processes (pre + post), down from three, and the bridge mirror loses nothing.
 
 The live settings are the sync dir's payload, seeded once from the template: a merged rewiring
-reaches them only through `node ~/.claude/scripts/setup/settings-hooks.mjs --apply` (doctor
+(hooks, and the template's `permissions.deny` rows as a floor) reaches them only through
+`node ~/.claude/scripts/setup/settings-hooks.mjs --apply` (doctor
 reports `payload-hooks-drift` until then). One write serves every workstation, which all link that
 file, and it may land before a workstation has pulled: the SessionStart command bootstraps
 (`claude-hook.mjs` `hookCommand`). With the entry absent it runs the `sync-hook.js --pull` every
@@ -36,7 +37,8 @@ entry present it is one `exec node`.
 | `SessionStart` | `bridge/ensure.mjs` (background) | Starts the bridge daemon when none runs |
 | `SessionEnd` | `sync-hook.js --remind` | Reports uncommitted files / unpushed commits. Pushing stays explicit |
 | `Notification` | `notify-hook.js`, then `bridge-hook.js` (permission/idle/elicitation only) | Native OS notification — see [`setup.md`](setup.md) § Notifications; the bridge's waiting state |
-| `PreToolUse` (`*`) | `loop-guard-hook.js`; beside it `bridge-hook.js` (its `--question` call after it, for AskUserQuestion) | Anti-spin guard: warns on the 3rd identical call, denies from the 4th; near-duplicates too. Knobs are env vars — see `DEFAULTS` in the hook |
+| `PreToolUse` (`AskUserQuestion`) | `no-ask-hook.js`, first | Denies the dialog (user ruling 2026-11-29): write the question in the reply text and end the turn; unanswered, skip it and keep iterating on the tasks already decided; the template's `permissions.deny` row is the backstop ([`bridge.md`](bridge.md) § Questions) |
+| `PreToolUse` (`*`) | `loop-guard-hook.js`; beside it `bridge-hook.js` | Anti-spin guard: warns on the 3rd identical call, denies from the 4th; near-duplicates too. Knobs are env vars — see `DEFAULTS` in the hook |
 | `Stop` | `sharp-review` plugin | Off unless a repo sets `"stopHook": true` in `.claude/sharp-review.json`; `/sharp-review` stays manual |
 | `statusLine` | `hud-hook.js` | Terminal HUD via [claude-hud](https://github.com/jarrodwatts/claude-hud) |
 

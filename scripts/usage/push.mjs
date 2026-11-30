@@ -92,6 +92,8 @@ export class UsagePush {
       }
       for (;;) {
         const batch = await this.scanner.collect();
+        if (batch.catalogueError && batch.catalogueError !== this.catalogueError) this.log(`usage: providers resolve by agent only: ${batch.catalogueError}`);
+        this.catalogueError = batch.catalogueError;
         for (const kind of ['turns', 'costs']) {
           for (let i = 0; i < batch[kind].length; i += MAX_USAGE_ROWS) {
             await this.post({ turns: [], costs: [], quota: [], resources: [], [kind]: batch[kind].slice(i, i + MAX_USAGE_ROWS) });

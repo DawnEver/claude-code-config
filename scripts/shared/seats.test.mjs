@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'path';
-import { isValidAlias, baseDir, seatDir, configDir, aliasOf, accountFile, usageFile, seatsFor, resolveSeat } from './seats.mjs';
+import { isValidAlias, baseDir, seatDir, configDir, aliasOf, accountFile, seatsFor, resolveSeat } from './seats.mjs';
 import { tempDir } from './temp-dir.mjs';
 
 test('resolveSeat: exact, else a unique prefix, else a unique near typo; otherwise list every seat', () => {
@@ -39,7 +39,6 @@ test('configDir follows CLAUDE_CONFIG_DIR, else the base dir', () => {
 test('the base keeps .claude.json in home; a seat keeps it inside its dir', () => {
   assert.equal(accountFile(baseDir(HOME), HOME), path.join(HOME, '.claude.json'));
   assert.equal(accountFile(seatDir('team-b', HOME), HOME), path.join(HOME, '.claude-team-b', '.claude.json'));
-  assert.equal(usageFile(seatDir('team-b', HOME)), path.join(HOME, '.claude-team-b', 'bridge', 'claude-usage.jsonl'));
 });
 
 test('seatsFor returns this machine\'s seats normalized and survives junk', () => {

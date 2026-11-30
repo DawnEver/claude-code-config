@@ -5,12 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   findProjectRootWithClaudeSettings,
-  matchesBashAllow,
   runProjectGuards,
   stripAgyPromptEnvelope,
   codexToCanonicalPayload,
 } from './project-guard-bridge.mjs';
 import { agyToCanonicalPayload } from '../shared/agy-payload.mjs';
+import { matchesBashAllow } from '../shared/claude-policy.mjs';
 import { runAgyHook } from './agy-hook.mjs';
 import { runCodexHook } from './codex-hook.mjs';
 

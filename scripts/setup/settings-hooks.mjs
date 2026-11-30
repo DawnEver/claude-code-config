@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// settings-hooks.mjs — the template OWNS the payload's `hooks`: carry it into the live settings.
+// settings-hooks.mjs — the template OWNS the payload's `hooks` and the floor of its `permissions.deny`:
+// carry them into the live settings.
 //
 //   node ~/.claude/scripts/setup/settings-hooks.mjs           report which events drifted
 //   node ~/.claude/scripts/setup/settings-hooks.mjs --apply   write the template's hooks into
@@ -9,7 +10,9 @@
 // setup; nothing else rewrites it, so a hook rewiring merged into the template reached no
 // workstation (the 2026-11-16 finding). The hooks are machine wiring, not a personal preference:
 // the template is their one source, doctor reports a payload whose hooks differ
-// (payload-hooks-drift) and this door applies them. Every other key of the payload is kept.
+// (payload-hooks-drift) and this door applies them. Its `permissions.deny` rows are machine policy
+// too (AskUserQuestion, user ruling 2026-11-29): a payload missing one drifts as `permissions.deny`,
+// and apply adds it, keeping the payload's own rows. Every other key of the payload is kept.
 //
 // The write is IN PLACE (no temp-and-rename): on a host without symlink rights
 // ~/.claude holds the payload as a hard link (setup.js healSyncLink), and a rename would detach it. One
@@ -32,10 +35,14 @@ import { getSyncDir, sourceDir } from './setup.js';
 const canon = (v) => JSON.stringify(v, (_, x) => (x && typeof x === 'object' && !Array.isArray(x)
   ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
 
-/** The hook events whose wiring differs between the live settings and the template, sorted. */
+/** The template's deny rows the live settings lack. */
+const missingDeny = (live, template) => (template?.permissions?.deny ?? []).filter((r) => !(live?.permissions?.deny ?? []).includes(r));
+
+/** The hook events whose wiring differs between the live settings and the template, and `permissions.deny` when a template row is missing; sorted. */
 export function hooksDrift(live, template) {
   const a = live?.hooks ?? {}, b = template?.hooks ?? {};
-  return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((e) => canon(a[e]) !== canon(b[e])).sort();
+  const events = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((e) => canon(a[e]) !== canon(b[e]));
+  return [...events, ...(missingDeny(live, template).length ? ['permissions.deny'] : [])].sort();
 }
 
 const gitOut = (repo, args) => {
@@ -66,7 +73,7 @@ export function refuseIfBehind(repo) {
 }
 
 /**
- * Replace the `hooks` of the settings at `settingsPath` with the template's, in place.
+ * Replace the `hooks` of the settings at `settingsPath` with the template's and add its missing deny rows, in place.
  * Refuses first when `repo`, the checkout the template comes from, trails its upstream.
  * -> {changed: boolean, events: [drifted event]}
  */
@@ -78,7 +85,9 @@ export function applyTemplateHooks({ settingsPath = path.join(getSyncDir(), 'cla
   const template = JSON.parse(fs.readFileSync(templatePath, 'utf8'));
   const events = hooksDrift(live, template);
   if (!events.length) return { changed: false, events };
-  const next = JSON.stringify({ ...live, hooks: template.hooks }, null, 4) + (text.endsWith('\n') ? '\n' : '');
+  const deny = [...(live.permissions?.deny ?? []), ...missingDeny(live, template)];
+  const permissions = deny.length ? { ...live.permissions, deny } : live.permissions;
+  const next = JSON.stringify({ ...live, ...(permissions ? { permissions } : {}), hooks: template.hooks }, null, 4) + (text.endsWith('\n') ? '\n' : '');
   fs.writeFileSync(settingsPath, next);
   return { changed: true, events };
 }

@@ -243,7 +243,7 @@ async function refreshCache() {
   return cache.error ? `provider cache refresh failed: ${cache.error} — run: node scripts/setup/setup.js` : null;
 }
 
-/** Whether `range` touches the dependencies, i.e. the update must re-sync the venv. */
+/** Whether `range` touches the dependencies, i.e. the update must rebuild the env. */
 export const depsChanged = (repo, range) =>
   Boolean(git(['diff', '--name-only', range, '--', 'pyproject.toml', 'uv.lock'], { cwd: repo, allowFail: true }));
 
@@ -254,50 +254,27 @@ const readState = () => { try { return JSON.parse(fs.readFileSync(venvStateFile(
 const writeState = (s) => { try { fs.mkdirSync(path.dirname(venvStateFile()), { recursive: true }); fs.writeFileSync(venvStateFile(), JSON.stringify(s)); } catch { /* best effort */ } };
 const STALE_RUN_MS = 15 * 60000;
 
-const runUv = (args, { cwd, env }) =>
-  execFileSync('uv', args, { cwd, env, timeout: 600000, stdio: 'ignore', windowsHide: true });
-
-/**
- * Install `rev`'s locked dependencies into the venv of `repo` without moving its tree: a temporary
- * worktree supplies `rev`'s pyproject/lock, `UV_PROJECT_ENVIRONMENT` points uv at the live venv,
- * `--inexact` keeps what the current tree still imports. An error string, or null.
- */
-function syncDepsAt(repo, rev, { uv = runUv } = {}) {
-  const wt = path.join(os.tmpdir(), `cc-config-deps-${process.pid}-${Date.now()}`);
-  try {
-    git(['worktree', 'add', '--detach', '--quiet', wt, rev], { cwd: repo, timeout: MERGE_TIMEOUT_MS });
-    uv(['sync', '--frozen', '--quiet', '--inexact', '--no-install-project'],
-      { cwd: wt, env: { ...process.env, UV_PROJECT_ENVIRONMENT: path.join(repo, '.venv') } });
-    return null;
-  } catch (err) {
-    return `uv sync of ${rev.slice(0, 9)} failed (${err.code || err.message}) — run: uv sync --project "${repo}"`;
-  } finally {
-    git(['worktree', 'remove', '--force', wt], { cwd: repo, allowFail: true });
-  }
+/** Build the env of `repo` through the bootstrap door, the ONE env builder: an error string, or null. */
+async function bootstrapEnv({ root }) {
+  return (await import('../setup/own-env.mjs')).buildOwnEnv({ root });
 }
 
 /**
- * A dependency-changing update in one detached run. It can take minutes, longer than a launch waits
- * for this hook (startup-sync.mjs kills it at 75 s), so a launch may start Python from the tree at any
- * moment of it. Hence the order: the new dependencies go into the venv first (old code runs on a
- * superset), only then does the tree move, then a plain sync settles the project, then the cache.
+ * A dependency-changing update in one detached run: the tree moves, then the bootstrap door
+ * (`dev_lab.dev.dep --bootstrap`) builds a fresh env beside the live one and repoints .venv -- never an
+ * in-place `uv sync`, which on Windows cannot remove a live .venv and leaves it half-removed (os error 5).
+ * A process still running from the old env keeps it. Then the provider cache.
  */
-export async function updateOwnDeps(repo, { uv = runUv, refresh = refreshCache } = {}) {
+export async function updateOwnDeps(repo, { build = bootstrapEnv, refresh = refreshCache } = {}) {
   writeState({ pid: process.pid, at: Date.now() });
-  const pulled = await pullRepo(repo, {
-    beforeMerge: (range) => {
-      const error = syncDepsAt(repo, range.split('..')[1], { uv });
-      return error ? { pulled: 0, note: error } : null;
-    },
-    afterPull: relink,
-  });
-  // A retry may find the tree already moved (the venv sync failed after the merge): sync regardless.
+  const pulled = await pullRepo(repo, { afterPull: relink });
+  // A retry may find the tree already moved (the build failed after the merge): build regardless.
   let error = pulled?.note || null;
   if (!error) {
-    try { uv(['sync', '--frozen', '--quiet'], { cwd: repo, env: process.env }); }
-    catch (err) { error = `uv sync failed (${err.code || err.message}) — run: uv sync --project "${repo}"`; }
+    const built = await build({ root: repo });
+    if (built?.error) error = `${built.error} — run: node scripts/setup/setup.js`;
   }
-  // The cache is refreshed only against a synced venv.
+  // The cache is refreshed only against a built env.
   error ||= await refresh();
   if (error) writeState({ error, at: Date.now() }); else fs.rmSync(venvStateFile(), { force: true });
   return error;
@@ -313,7 +290,7 @@ const detachedUpdate = (repo) => spawn(process.execPath, [fileURLToPath(import.m
 export async function runPull(fetched = null, { repo = REPO, background = detachedUpdate } = {}) {
   const state = readState();
   if (state?.pid && Date.now() - state.at < STALE_RUN_MS) return { pulled: 0, note: 'dependency update still running in the background' };
-  const handOff = (why) => { background(repo); return { pulled: 0, note: `${why}; updating in the background (merge, uv sync, provider cache)` }; };
+  const handOff = (why) => { background(repo); return { pulled: 0, note: `${why}; updating in the background (merge, env bootstrap, provider cache)` }; };
   if (state?.error) return handOff(`last dependency update failed: ${state.error}`);
   return pullRepo(repo, {
     fetched,

@@ -121,6 +121,12 @@ origin, a fragment with other keys, or an explicit `--settings`). Codex has no a
 from `[shell_environment_policy.set]` in the per-host `~/.codex/config.toml` that setup composes,
 so they apply however Codex was started (including the shared app-server daemon).
 
+The default Codex model is declared once, in `scripts/shared/codex-model.mjs` (user ruling
+2026-11-29: `gpt-6.2-sol`). Setup states it at the root of every composed `~/.codex/config.toml`,
+overriding any root `model` in the synced `codex_config.toml`; the template states none. `doctor`
+(`codex-model`) fails a host file that drifted (re-run setup) and warns on a payload still stating one.
+Provider launches still pass their own `--model` ([providers](providers.md)).
+
 ## Adding a host to the fleet
 
 Everything below is per user account; nothing needs admin rights.
@@ -179,7 +185,7 @@ repo's layout and wrappers whose name was retired, then re-runs `setup()`. It al
 cc-market plugin's `migrations/migrate.mjs` against the current project. Re-run after any repo
 layout change.
 
-`npm run setup` also builds cc-config's own `.venv` and writes `~/.claude/provider-cache.json`
+`npm run setup` also builds cc-config's own `.venv` (via `dev_lab.dev.dep --bootstrap`: beside the live env, then the link is repointed, so running sessions never block it) and writes `~/.claude/provider-cache.json`
 from the ai-lab it pins. API keys live in the git credential
 store (`python -m ai_lab.auth login <provider> --task session`). See [`providers.md`](providers.md).
 

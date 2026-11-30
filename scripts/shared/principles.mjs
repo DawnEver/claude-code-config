@@ -14,7 +14,7 @@ export const BEGIN = '<!-- principles:begin -- family policy, rendered from dev_
   + 'scripts/shared/principles.mjs; edit there -->';
 export const END = '<!-- principles:end -->';
 const BLOCK = /<!-- principles:begin[^>]*-->\n[\s\S]*?<!-- principles:end -->/;
-const ENV_DOOR = "build this checkout's environment with `uv sync --all-groups` (or `npm run setup`)";
+const ENV_DOOR = "build this checkout's environment with `node scripts/setup/setup.js`";
 
 /** The family's principle bullets (`python -m dev_lab.dev.principles`), LF, ending in one newline. Throws naming the door. */
 export function familyBullets({ python = ownPython(), run = spawnSync } = {}) {

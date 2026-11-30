@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { CodexAdapter, CodexHomes, progressLine, probeDaemon, backlogSince, isMainSession, trackItem } from './codex-adapter.mjs';
+import { CodexAdapter, CodexHomes, progressLine, probeDaemon, backlogSince, isMainSession, trackItem, execResume } from './codex-adapter.mjs';
 
 /** Fake app-server behind the adapter's transport interface. */
 function fakeAppServer({ loaded = ['t1'], threads = {}, beforeReply } = {}) {
@@ -182,10 +182,10 @@ test('ephemeral threads are skipped; unloaded threads go down on refresh', async
 });
 
 /** An adapter on a settable clock, attached and refreshed once. */
-async function clocked(opts) {
+async function clocked(opts, extra = {}) {
   const srv = fakeAppServer(opts);
   const clock = { t: 1_000_000 };
-  const a = new CodexAdapter({ connect: () => srv.transport, probe: async () => ({ status: 'running' }), now: () => clock.t });
+  const a = new CodexAdapter({ connect: () => srv.transport, probe: async () => ({ status: 'running' }), now: () => clock.t, ...extra });
   const ev = [];
   for (const k of ['up', 'down', 'final', 'prompt']) a.on(k, (e) => ev.push([k, e.id, e.text ?? null]));
   await a.start();
@@ -769,4 +769,70 @@ test('isMainSession: a thread on a local-only provider is never bridged', () => 
   const isLocal = (p) => p === 'llamacpp';
   assert.equal(isMainSession({ source: 'cli', modelProvider: 'llamacpp' }, undefined, isLocal), false);
   assert.equal(isMainSession({ source: 'cli', modelProvider: 'deepseek' }, undefined, isLocal), true);
+});
+
+/** A fake forge-wake factory: which threads are armed, and a handle to play the await door. */
+function fakeWakes() {
+  const live = new Map();
+  const wake = (o) => ({ ...o, start() { live.set(o.session, this); return this; }, stop() { live.delete(o.session); } });
+  return { live, wake };
+}
+
+test('forge events start a turn on an idle loaded thread; an active thread is not armed', async () => {
+  const threads = { t1: { id: 't1', cwd: '/w', ephemeral: false, turns: [], status: { type: 'idle' }, updatedAt: 1000 } };
+  const { live, wake } = fakeWakes();
+  const { srv } = await clocked({ threads }, { wake });
+  assert.deepEqual([...live.keys()], ['t1'], 'idle: armed under its thread id');
+  await live.get('t1').deliver('TASK-HEARS-ITS-FORGE-EVENTS: news: PR #3 merged');
+  const start = srv.calls.find((c) => c.method === 'turn/start');
+  assert.equal(start.params.threadId, 't1');
+  assert.match(start.params.input[0].text, /PR #3 merged/);
+  srv.push('thread/status/changed', { threadId: 't1', status: { type: 'active', activeFlags: [] } });
+  await tick();
+  assert.equal(live.size, 0, 'busy: disarmed, the events wait in its queue');
+  srv.push('thread/status/changed', { threadId: 't1', status: { type: 'idle' } });
+  await tick();
+  assert.deepEqual([...live.keys()], ['t1'], 'idle again: re-armed');
+});
+
+test('a released thread stays armed and is woken by codex exec resume', async () => {
+  const threads = { t1: { id: 't1', cwd: '/w', ephemeral: false, turns: [], status: { type: 'idle' }, updatedAt: 1000 } };
+  const { live, wake } = fakeWakes();
+  const resumed = [];
+  const { a, clock } = await clocked({ threads }, { wake, resumeOut: async (id, text) => { resumed.push([id, text]); } });
+  clock.t += 10 * 60000;
+  await a.refresh();
+  assert.equal(a.threads.has('t1'), false, 'released');
+  assert.deepEqual([...live.keys()], ['t1']);
+  await live.get('t1').deliver('news');
+  assert.deepEqual(resumed, [['t1', 'news']]);
+  a.stop();
+  assert.equal(live.size, 0, 'stopping the adapter disarms every wake');
+});
+
+test('execResume passes the prompt on stdin, never through the shell, and names a failure', async () => {
+  const spawned = [];
+  const fakeSpawn = (code) => (args) => {
+    const child = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.stdin = { end: (t) => { spawned.push([args, t]); setImmediate(() => { child.stderr.emit('data', code ? 'no thread' : ''); child.emit('close', code); }); } };
+    return child;
+  };
+  await execResume('019a-bc', 'hi; rm -rf /', { spawnFn: fakeSpawn(0) });
+  assert.deepEqual(spawned[0], [['exec', 'resume', '019a-bc', '-'], 'hi; rm -rf /']);
+  await assert.rejects(execResume('019a-bc', 'x', { spawnFn: fakeSpawn(1) }), /exited 1: no thread/);
+  await assert.rejects(execResume('a b', 'x', { spawnFn: fakeSpawn(0) }), /not a thread id/);
+});
+
+test('every codex the bridge spawns carries only Codex identity, though the bridge runs under a Claude session', () => {
+  const saved = process.env.CLAUDE_CODE_SESSION_ID;
+  process.env.CLAUDE_CODE_SESSION_ID = 'leak';
+  try {
+    const a = new CodexAdapter({ home: '/h' });
+    assert.equal(a.env.CLAUDE_CODE_SESSION_ID, undefined);
+    assert.equal(a.env.HARNESS_AGENT, 'codex');
+    assert.equal(a.env.CODEX_HOME, '/h');
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_CODE_SESSION_ID; else process.env.CLAUDE_CODE_SESSION_ID = saved;
+  }
 });
