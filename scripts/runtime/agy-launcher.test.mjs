@@ -11,7 +11,9 @@ test('provenance env tags agy and args pass through', () => {
   assert.equal(env.PATH, 'x');
 });
 
-test('no machine name -> no provenance', () => {
-  const { env } = buildAgyInvocation({ env: {}, machine: null, gitUserName: null });
-  assert.equal(env.HARNESS_AGENT, undefined);
+test('no machine name -> no machine provenance; the harness still names itself and drops foreign identity', () => {
+  const { env } = buildAgyInvocation({ env: { CLAUDE_CODE_SESSION_ID: 'c' }, machine: null, gitUserName: null });
+  assert.equal(env.HARNESS_AGENT, 'agy');
+  assert.equal(env.HARNESS_MACHINE, undefined);
+  assert.equal(env.CLAUDE_CODE_SESSION_ID, undefined);
 });

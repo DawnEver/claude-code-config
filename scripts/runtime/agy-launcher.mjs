@@ -6,6 +6,7 @@
 // Session lineage (`LAB_SESSION`) is owned exclusively by `ai_lab.session`.
 
 import { readMachineName, readGitUserName, provenanceEnv } from '../shared/machine.mjs';
+import { ownIdentityEnv } from '../shared/harness-env.mjs';
 
 export const AGY_BINARY = 'agy';
 
@@ -18,7 +19,7 @@ export const AGY_BINARY = 'agy';
  * @returns {{ env: NodeJS.ProcessEnv, args: string[] }}
  */
 export function buildAgyInvocation({ extraArgs = [], env = process.env, machine = readMachineName(), gitUserName } = {}) {
-  const out = { ...env };
+  const out = ownIdentityEnv('agy', env);
   if (gitUserName === undefined) gitUserName = machine ? readGitUserName() : null;
   Object.assign(out, provenanceEnv({ machine, agent: 'agy', userName: gitUserName, env }));
   return { env: out, args: [...extraArgs] };

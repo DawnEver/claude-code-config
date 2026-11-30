@@ -21,6 +21,7 @@ import { fetchKey as fetchStoredKey, sessionUsername } from '../shared/credentia
 import { codexResumeArgs } from '../shared/vendor-session.mjs';
 import { resolveCodexHome } from '../shared/codex-home.mjs';
 import { LOCAL_ONLY_ENV } from '../shared/local-only.mjs';
+import { ownIdentityEnv } from '../shared/harness-env.mjs';
 
 const LOCAL_ONLY_ARGS = ['--config', 'mcp_servers={}', '--config', 'web_search="disabled"', '--config', 'analytics.enabled=false'];
 
@@ -123,6 +124,8 @@ export function buildCodexInvocation({
   startDaemon = startCodexDaemon,
   // A local model chosen with `-l` (local-serve.mjs chooseLocalModel).
   model = null,
+  // The env without any other harness's identity (scripts/shared/harness-env.mjs).
+  ownEnv = (env) => ownIdentityEnv('codex', env),
 }) {
   // Provenance (HARNESS_*, GIT_COMMITTER_NAME) is NOT injected here: Codex may run
   // commands in a shared daemon this env never reaches. setup writes it into
@@ -130,7 +133,7 @@ export function buildCodexInvocation({
   // The session id is ai_lab.session's (codex.js spawns through it, so it rides that env; config.toml
   // cannot carry a per-session value). A `resume --last` it cannot read is resolved here (vendor-session.mjs).
   extraArgs = codexResumeArgs(extraArgs, { codexHome });
-  const env = { ...baseEnv };
+  const env = ownEnv(baseEnv);
   env.CODEX_HOME = codexHome;
   for (const k of PROVIDER_KEYS) delete env[k];
   for (const k of CODEX_STRIP_KEYS) delete env[k];
