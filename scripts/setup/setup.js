@@ -18,6 +18,8 @@ import { readMachineRepos } from '../shared/machine-repos.mjs';
 import { resolveCodexHome } from '../shared/codex-home.mjs';
 import { readBridgeConfig } from '../bridge/context.mjs';
 import { planService, runAction, SERVICE_NAME } from '../bridge/install-service.mjs';
+import { installBridge } from '../bridge/runtime-checkout.mjs';
+import { RUNTIME_CHECKOUT_DIR } from '../bridge/runtime-paths.mjs';
 import { isValidMachineName, readMachineName, writeMachineName, MACHINE_FIX_CMD } from '../shared/machine.mjs';
 import { accountFile, baseSeat, readSeats, seatDir, seatsFor } from '../shared/seats.mjs';
 import { applyGlobalDefaults } from '../shared/claude-defaults.mjs';
@@ -815,11 +817,13 @@ export function setup(options = {}) {
   });
   if (bridge.botToken || bridge.dashboard) {
     console.log('\n--- Session bridge ---');
-    if (runAction('install', planService())) console.log(`OK    ${SERVICE_NAME} service installed`);
-    else { console.log(`ERR   ${SERVICE_NAME} service install failed - see docs/bridge.md`); counters.errors++; }
+    // The runtime worktree moves to HEAD only together with the reinstall that replaces the daemon.
+    if (installBridge({ checkout: sourceDir, runtime: RUNTIME_CHECKOUT_DIR, reinstall: () => runAction('install', planService()) })) {
+      console.log(`OK    ${SERVICE_NAME} service installed from ${RUNTIME_CHECKOUT_DIR}`);
+    } else { console.log(`ERR   ${SERVICE_NAME} service install failed - see docs/bridge.md`); counters.errors++; }
     // ccc loads `server:session-bridge` as a channel; its registration lives in each config
     // dir's own .claude.json (scripts/shared/channel-server.mjs), so the repo path never syncs.
-    const server = channelServerPath(sourceDir);
+    const server = channelServerPath(RUNTIME_CHECKOUT_DIR);
     for (const { alias, dir } of [{ alias: null, dir: claudeDir }, ...localSeats()]) {
       const where = alias ? `seat ${alias}` : 'base';
       const file = accountFile(dir);

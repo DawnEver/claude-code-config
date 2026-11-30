@@ -46,6 +46,7 @@ import {
 } from './setup.js';
 import { accountFile } from '../shared/seats.mjs';
 import { channelServerPath, channelServerState } from '../shared/channel-server.mjs';
+import { RUNTIME_CHECKOUT_DIR } from '../bridge/runtime-paths.mjs';
 
 const HOME = os.homedir();
 
@@ -626,7 +627,7 @@ export function checkDashboardHost({ sharedPath = path.join(HOME, '.claude', 'cl
 }
 
 /** Compare only a live daemon's startup fingerprint; never restart or rewrite it. */
-export function checkBridgeRevision({ runtimeFile = RUNTIME_FILE, repoRoot = sourceDir,
+export function checkBridgeRevision({ runtimeFile = RUNTIME_FILE, repoRoot = RUNTIME_CHECKOUT_DIR,
   isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } },
   revision = bridgeSourceRevision } = {}) {
   let runtime;
@@ -672,7 +673,7 @@ export function checkBridgeSpool({ dir = BRIDGE_RUNTIME_DIR, now = Date.now() } 
 // A config dir that lost its session-bridge registration (the CLI recreated .claude.json)
 // starts sessions that are silently absent from Telegram and the dashboard.
 export function checkChannelServer({ bridged = Boolean(readBridgeConfig().botToken), dirs = [{ alias: null, dir: claudeDir }, ...localSeats()],
-  server = channelServerPath(sourceDir), home = HOME } = {}) {
+  server = channelServerPath(RUNTIME_CHECKOUT_DIR), home = HOME } = {}) {
   if (!bridged) return [];
   const out = [];
   for (const { alias, dir } of dirs) {

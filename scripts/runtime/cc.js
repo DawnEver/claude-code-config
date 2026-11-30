@@ -9,8 +9,7 @@
 
 import { spawn } from 'child_process';
 import { homedir } from 'os';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
+import { join } from 'path';
 import { syncBeforeLaunch } from './startup-sync.mjs';
 
 // Synchronize before importing repo-owned implementation modules: git may
@@ -21,7 +20,7 @@ const sync = syncBeforeLaunch({ stampFile: join(homedir(), '.claude', '.harness-
 if (sync.notice) console.error(sync.notice);
 process.env.CC_CONFIG_STARTUP_SYNCED = '1';
 const [{ buildClaudeInvocation }, { prepareSpawn }, { applyGlobalDefaults }, { accountFile, configDir },
-  { channelServerPath, ensureChannelServer }, { readBridgeConfig }, { ENV_SETTINGS_PATH }, { sessionSpawn }, { serveLocal, takeLocalModel, localInvocation, localNotice }] = await Promise.all([
+  { channelServerPath, ensureChannelServer }, { readBridgeConfig }, { ENV_SETTINGS_PATH }, { sessionSpawn }, { RUNTIME_CHECKOUT_DIR }, { serveLocal, takeLocalModel, localInvocation, localNotice }] = await Promise.all([
   import('./cc-launcher.mjs'),
   import('./win-spawn.mjs'),
   import('../shared/claude-defaults.mjs'),
@@ -30,10 +29,9 @@ const [{ buildClaudeInvocation }, { prepareSpawn }, { applyGlobalDefaults }, { a
   import('../bridge/context.mjs'),
   import('../shared/config.mjs'),
   import('../shared/session-launcher.mjs'),
+  import('../bridge/runtime-paths.mjs'),
   import('../shared/local-serve.mjs'),
 ]);
-
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 // Read the shared registry through the link setup already materialized, not a repo-relative
 // path: claude_env_settings.json lives in the sync payload, which may sit outside the repo.
@@ -89,7 +87,7 @@ try { applyGlobalDefaults(accountFile(configDir(env))); } catch { /* ignore */ }
 // session would then run unbridged without a word. Best-effort, like the line above.
 try {
   const bridge = readBridgeConfig();
-  if ((bridge.botToken || bridge.dashboard) && ensureChannelServer(accountFile(configDir(env)), channelServerPath(REPO_ROOT))) {
+  if ((bridge.botToken || bridge.dashboard) && ensureChannelServer(accountFile(configDir(env)), channelServerPath(RUNTIME_CHECKOUT_DIR))) {
     console.log('[cc] Registered the session-bridge channel server for this config dir');
   }
 } catch { /* ignore */ }
