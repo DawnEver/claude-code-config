@@ -32,6 +32,7 @@ import { acquireDaemonLock } from './ensure.mjs';
 import { isMain } from '../shared/is-main.mjs';
 import { readMachineName } from '../shared/machine.mjs';
 import { displayNames as nativeDisplayNames } from '../shared/native-session.mjs';
+import { sessionPrs as nativeSessionPrs, workItem } from '../shared/session-prs.mjs';
 import { TelegramClient, ATTACHMENT_LIMITS } from './telegram.mjs';
 import { CodexAdapter, CodexHomes } from './codex-adapter.mjs';
 import { CodexLocalObserver } from './codex-local.mjs';
@@ -99,10 +100,10 @@ export function cardDetail(s, { accounts = [], resources = null } = {}) {
  * `[name | ]display | [project |] work item`: the session's own name (Claude's /rename or
  * generated title, Codex's thread name) first, so a Topic list reads by task; `display` is
  * dev-lab's `<machine> · <agent> · <suffix>` (shared/native-session.mjs); the work item is the
- * session's branch. projectInTitle drops the project in a group dedicated to one repo: 'main'
+ * session's PR when dev-lab knows one (shared/session-prs.mjs: `#1164`, `dev-lab#1164`), else its branch. projectInTitle drops the project in a group dedicated to one repo: 'main'
  * keeps it only on main/master, 'never' always drops it.
  */
-export function topicTitle({ name, display, project, branch, projectInTitle = 'always' }) {
+export function topicTitle({ name, display, project, branch, work = branch, projectInTitle = 'always' }) {
   const clean = value => String(value ?? '').replace(/[|\r\n]/g, ' ').trim();
   const clip = (value, max) => {
     const chars = Array.from(value);
@@ -113,7 +114,7 @@ export function topicTitle({ name, display, project, branch, projectInTitle = 'a
   const label = clean(name);
   const head = `${label ? `${clip(label, 40)} | ` : ''}${clip(clean(display), 44)} | ${showProject ? `${clip(projectName, 32)} | ` : ''}`;
   const available = Math.max(1, 128 - Array.from(head).length);
-  const source = Array.from(clean(branch) || 'detached');
+  const source = Array.from(clean(work) || 'detached');
   return head + (source.length > available ? source.slice(0, available - 1).join('') + '…' : source.join(''));
 }
 
@@ -122,13 +123,14 @@ export class Bridge {
    * @param {{ telegram, adapters?: EventEmitter[], config, machine: string,
    *           resolveContext?: (cwd, hints) => {project, branch},
    *           topicCacheFile?: string|null, log?: (msg) => void, now?: () => number,
-   *           displayNames?: (identities: string[], machine: string) => Record<string, string> }} deps
+   *           displayNames?: (identities: string[], machine: string) => Record<string, string>,
+   *           sessionPrs?: (identities: string[]) => Record<string, {repo, number, branch, at}[]> }} deps
    */
   constructor({ telegram, adapters = [], config, machine, resolveContext = gitContext,
     topicCacheFile = null, log = () => {}, now = Date.now, alertGraceMs = ALERT_GRACE_MS,
-    uploadsDir = path.join(BRIDGE_RUNTIME_DIR, 'uploads'), telegramEnabled = true, cardFacts = () => ({}), onAlert = null, displayNames = nativeDisplayNames }) {
+    uploadsDir = path.join(BRIDGE_RUNTIME_DIR, 'uploads'), telegramEnabled = true, cardFacts = () => ({}), onAlert = null, displayNames = nativeDisplayNames, sessionPrs = nativeSessionPrs }) {
     // onAlert(alert): where an alert for the human goes when the dashboard is configured (DashboardPush.raise).
-    Object.assign(this, { telegram, config, machine, resolveContext, log, now, alertGraceMs, uploadsDir, cardFacts, onAlert, displayNames });
+    Object.assign(this, { telegram, config, machine, resolveContext, log, now, alertGraceMs, uploadsDir, cardFacts, onAlert, displayNames, sessionPrs });
     this.telegramEnabled = telegramEnabled;
     this.hosts = new Map(adapters.map((a) => [a.agent, a]));
     this.sessions = new Map();   // key -> session (lifecycle.mjs record + routing fields)
@@ -477,7 +479,8 @@ export class Bridge {
 
   /**
    * The Topic title: its display is dev-lab's, whose suffix differs from every live session's in
-   * the same group. A failing door is logged once (naming it) and the title goes without a suffix.
+   * the same group. Its work item is the session's PR, asked of dev-lab for the same live sessions in one
+   * call. A failing door is logged once (naming it): the title goes without a suffix, or names the branch.
    */
   #selectTitle(s) {
     const live = [...this.sessions.values()]
@@ -486,7 +489,11 @@ export class Bridge {
     try { display = this.displayNames(live, this.machine)[s.key]; }
     catch (e) { this.#warnOnce('session-display', e.message); }
     s.display = display ?? null;
+    let prs;
+    try { prs = this.sessionPrs(live)[s.key]; }
+    catch (e) { this.#warnOnce('session-prs', e.message); }
     return topicTitle({ name: s.name, display: display ?? `${this.machine} · ${s.agent}`, project: s.project, branch: s.branch,
+      work: workItem(prs, { repo: s.repo, branch: s.branch }),
       projectInTitle: this.config.projects[s.project]?.projectInTitle });
   }
 

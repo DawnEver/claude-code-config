@@ -15,7 +15,7 @@ test('telemetry-only registry keeps sessions and activity without any Telegram c
   const host = fakeHost('codex');
   host.statusSnapshot = () => ({ state: 'running' });
   let at = 1000;
-  const bridge = new Bridge({ displayNames: (ids, m) => Object.fromEntries(ids.map(i => [i, `${m} · ${i.replace(":", " · ")}`])), telegram: new Proxy({}, { get: () => () => assert.fail('Telegram called in telemetry mode') }),
+  const bridge = new Bridge({ sessionPrs: () => ({}), displayNames: (ids, m) => Object.fromEntries(ids.map(i => [i, `${m} · ${i.replace(":", " · ")}`])), telegram: new Proxy({}, { get: () => () => assert.fail('Telegram called in telemetry mode') }),
     adapters: [host], config: baseConfig, machine: 'test', telegramEnabled: false, now: () => at,
     resolveContext: () => ({ project: 'proj', branch: 'main' }) });
   await bridge.sessionUp('codex', { id: 'local', cwd: '/proj' });
@@ -160,6 +160,20 @@ test('the display comes from dev-lab for every live session in the group; a fail
   assert.ok(r.logs.some(l => /boom; door: X/.test(l)));
 });
 
+test('the work item is the session PR from dev-lab in one batched call; a failing door is logged once and falls back to the branch', async () => {
+  const calls = [];
+  const r = make();
+  r.bridge.sessionPrs = (ids) => { calls.push([...ids]); return { 'codex:t1': [{ repo: 'h/o/dev-lab', number: 1164, branch: 'b', at: 1 }] }; };
+  await live(r, 'codex', 't1');
+  assert.deepEqual(calls.at(-1), ['codex:t1']);
+  assert.equal(r.telegram.topics.at(-1)[1], 'host-a · codex · t1 | proj | dev-lab#1164');
+  r.bridge.sessionPrs = () => { throw new Error('session PRs failed: boom; door: Y'); };
+  await live(r, 'codex', 't2');
+  await live(r, 'codex', 't3');
+  assert.equal(r.telegram.topics.at(-1)[1], 'host-a · codex · t3 | proj | main');
+  assert.equal(r.logs.filter(l => /boom; door: Y/.test(l)).length, 1);
+});
+
 test('cached active Topics are renamed without replacing their Topic identity', async () => {
   const dir = tempDir('bridge-title-');
   try {
@@ -245,7 +259,7 @@ function make({ config = {}, topicCacheFile = null, alertGraceMs = 20, onAlert =
   const hosts = { codex: fakeHost('codex'), claude: fakeHost('claude') };
   const logs = [];
   let t = 0;
-  const bridge = new Bridge({ displayNames: (ids, m) => Object.fromEntries(ids.map(i => [i, `${m} · ${i.replace(":", " · ")}`])),
+  const bridge = new Bridge({ sessionPrs: () => ({}), displayNames: (ids, m) => Object.fromEntries(ids.map(i => [i, `${m} · ${i.replace(":", " · ")}`])),
     telegram, adapters: Object.values(hosts), machine: 'host-a', config: { ...baseConfig, ...config }, topicCacheFile,
     resolveContext: (cwd, h) => ({ project: cwd === '/proj' ? 'proj' : 'other', branch: h.branch ?? 'main' }),
     log: (m) => logs.push(m), now: () => t, alertGraceMs, onAlert,
