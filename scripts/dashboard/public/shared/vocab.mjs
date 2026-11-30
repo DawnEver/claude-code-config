@@ -10,15 +10,18 @@ export const agentName = (agent) => AGENT_NAMES[agent] ?? agent;
 /** The vendor an agent's own login spends (its subscription): a turn whose provider is unresolved falls back to it. */
 export const AGENT_VENDORS = { claude: 'anthropic', codex: 'openai', agy: 'google' };
 const PROVIDER_NAMES = { deepseek: 'DeepSeek', anthropic: 'Anthropic', openai: 'OpenAI', openrouter: 'OpenRouter', kimi: 'Kimi', qwen: 'Qwen',
-  gemini: 'Gemini', google: 'Google', glm: 'GLM', unknown: 'Unknown provider' };
-/** A provider's display name ('deepseek' -> 'DeepSeek'). */
+  gemini: 'Gemini', google: 'Google', glm: 'GLM' };
+/** A provider's display name ('deepseek' -> 'DeepSeek'); an id with none shows as itself. */
 export const providerName = (p) => PROVIDER_NAMES[p] ?? p;
 /**
  * The platform a turn spends, from its provider (resolved once, by the host's scan: scripts/shared/
  * turn-provider.mjs): its agent when the provider is the agent's own vendor (the subscription), else the
- * provider (DeepSeek served through Claude Code or Codex). The Usage bars split by it.
+ * provider (DeepSeek served through Claude Code or Codex). The Usage bars split by it. A turn whose provider
+ * is unresolved ('unknown': stored before turns carried one, or never backfilled) falls back to its agent,
+ * the scan resolver's own last step, so the page reads the store's history without rewriting it.
  */
-export const platformOf = (agent, provider) => (provider === AGENT_VENDORS[agent] ? agent : provider);
+const UNRESOLVED = new Set([null, undefined, '', 'unknown']);
+export const platformOf = (agent, provider) => (UNRESOLVED.has(provider) || provider === AGENT_VENDORS[agent] ? agent : provider);
 export const platformName = (p) => (AGENT_NAMES[p] ? agentName(p) : providerName(p));
 /** Platforms in bar order: the agents first, then the providers by name. */
 export const platformOrder = (a, b) => ((i) => i(a) - i(b))((p) => (AGENTS.includes(p) ? AGENTS.indexOf(p) : AGENTS.length)) || a.localeCompare(b);

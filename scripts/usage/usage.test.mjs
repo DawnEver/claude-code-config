@@ -558,11 +558,14 @@ test('usageView: every platform of the range has its bar segment, agents first, 
 
 // 2026-11-29: the platform came from a model-name prefix list (`deepseek-`), a second copy of what ai-lab's
 // catalogue says; now each turn carries the provider the scan resolved, and the platform derives from it.
-test('platformOf: the agent when the provider is its own vendor, else the provider; named for the page', async () => {
+test('platformOf: the agent when the provider is its own vendor or unresolved, else the provider; named for the page', async () => {
   const { platformOf, platformName } = await import('../dashboard/public/shared/vocab.mjs');
   assert.deepEqual([platformOf('claude', 'anthropic'), platformOf('claude', 'deepseek'), platformOf('codex', 'openai'), platformOf('codex', 'deepseek'),
-    platformOf('agy', 'google'), platformOf('claude', 'unknown')], ['claude', 'deepseek', 'codex', 'deepseek', 'agy', 'unknown']);
-  assert.deepEqual(['claude', 'deepseek', 'unknown', 'acme'].map(platformName), ['Claude', 'DeepSeek', 'Unknown provider', 'acme']);
+    platformOf('agy', 'google'), platformOf('claude', 'unknown'), platformOf('codex', 'unknown'), platformOf('codex', null)],
+    ['claude', 'deepseek', 'codex', 'deepseek', 'agy', 'claude', 'codex', 'codex']);
+  // A row stored before turns carried a provider (or never backfilled) reads 'unknown': it falls back to the
+  // agent's own vendor, as the scan's resolver does; an id with no display name shows as itself.
+  assert.deepEqual(['claude', 'deepseek', 'acme', 'unknown'].map(platformName), ['Claude', 'DeepSeek', 'acme', 'unknown']);
 });
 
 test('providerOf: native, else the catalogue model (context suffix dropped), else the agent vendor, else unknown', async () => {
