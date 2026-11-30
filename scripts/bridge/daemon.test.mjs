@@ -15,7 +15,7 @@ test('telemetry-only registry keeps sessions and activity without any Telegram c
   const host = fakeHost('codex');
   host.statusSnapshot = () => ({ state: 'running' });
   let at = 1000;
-  const bridge = new Bridge({ telegram: new Proxy({}, { get: () => () => assert.fail('Telegram called in telemetry mode') }),
+  const bridge = new Bridge({ displayNames: (ids, m) => Object.fromEntries(ids.map(i => [i, `${m} · ${i.replace(":", " · ")}`])), telegram: new Proxy({}, { get: () => () => assert.fail('Telegram called in telemetry mode') }),
     adapters: [host], config: baseConfig, machine: 'test', telegramEnabled: false, now: () => at,
     resolveContext: () => ({ project: 'proj', branch: 'main' }) });
   await bridge.sessionUp('codex', { id: 'local', cwd: '/proj' });
@@ -86,7 +86,7 @@ test('status card reuses cached message on restart and status failure does not l
   try {
     const file = path.join(dir, 'topics.json');
     fs.writeFileSync(file, JSON.stringify({ '-100|codex:card': { topicId: 77,
-      title: 'host-a | proj | main | codex', statusMessageId: 55 } }));
+      title: 'host-a · codex · card | proj | main', statusMessageId: 55 } }));
     const r = make({ topicCacheFile: file });
     r.hosts.codex.statusSnapshot = () => ({ state: 'idle' });
     await up(r, 'codex', 'card');
@@ -125,24 +125,39 @@ test('reconnect drains the old offline-card write before showing live status', a
   assert.match(r.telegram.edits.at(-1).text, /^Working · since /);
 });
 
-test('Topic fields lead with the machine and use display-only project abbreviations', () => {
-  const t = (machine, project, branch, agent, suffix) => topicTitle({ machine, project, branch, agent, suffix });
-  assert.equal(t('host-a', 'plant-studio', 'feat/example', 'codex'), 'host-a | plant | feat/example | codex');
-  assert.equal(t('host-a', 'sample lab', 'main', 'claude'), 'host-a | sample | main | claude');
+test('Topic titles lead with the session display and use display-only project abbreviations', () => {
+  const t = (project, branch, display = 'host-a · codex · abcdef') => topicTitle({ display, project, branch });
+  assert.equal(t('plant-studio', 'feat/example'), 'host-a · codex · abcdef | plant | feat/example');
+  assert.equal(t('sample lab', 'main'), 'host-a · codex · abcdef | sample | main');
   for (const [repo, name] of [['acme-lab-lib', 'acme-lib'], ['acme-lab-webui', 'acme-webui'], ['lab-tools', 'lab-tools'], ['acme-lab', 'acme']])
-    assert.equal(t('h', repo, 'main', 'claude'), `h | ${name} | main | claude`);
-  const title = t('host-a', 'proj', 'x'.repeat(200), 'codex', 'abcdef');
+    assert.equal(t(repo, 'main', 'h · claude · 3883c6'), `h · claude · 3883c6 | ${name} | main`);
+  const title = t('proj', 'x'.repeat(200));
   assert.ok(Array.from(title).length <= 128);
-  assert.ok(title.startsWith('host-a | proj | xxx') && title.endsWith('… | codex · abcdef'));
-  assert.ok(Array.from(t('m'.repeat(200), 'p'.repeat(200), 'b'.repeat(200), 'codex', 'a'.repeat(16))).length <= 128);
+  assert.ok(title.startsWith('host-a · codex · abcdef | proj | xxx') && title.endsWith('x…'));
+  assert.ok(Array.from(topicTitle({ name: 'n'.repeat(200), display: 'm'.repeat(200), project: 'p'.repeat(200), branch: 'b'.repeat(200) })).length <= 128);
 });
 
 test('projectInTitle drops the project name per group', () => {
-  const t = (branch, projectInTitle) => topicTitle({ machine: 'host-a', project: 'acme', branch, agent: 'claude', suffix: '3883c6', projectInTitle });
-  assert.equal(t('feat/solver', 'main'), 'host-a | feat/solver | claude · 3883c6');
-  assert.equal(t('main', 'main'), 'host-a | acme | main | claude · 3883c6');
-  assert.equal(t('main', 'never'), 'host-a | main | claude · 3883c6');
-  assert.equal(t('feat/x', 'always'), 'host-a | acme | feat/x | claude · 3883c6');
+  const t = (branch, projectInTitle) => topicTitle({ display: 'host-a · claude · 3883c6', project: 'acme', branch, projectInTitle });
+  assert.equal(t('feat/solver', 'main'), 'host-a · claude · 3883c6 | feat/solver');
+  assert.equal(t('main', 'main'), 'host-a · claude · 3883c6 | acme | main');
+  assert.equal(t('main', 'never'), 'host-a · claude · 3883c6 | main');
+  assert.equal(t('feat/x', 'always'), 'host-a · claude · 3883c6 | acme | feat/x');
+});
+
+test('the display comes from dev-lab for every live session in the group; a failing door is logged and drops the suffix', async () => {
+  const calls = [];
+  const r = make();
+  r.bridge.displayNames = (ids, m) => { calls.push([...ids]); return Object.fromEntries(ids.map(i => [i, `${m} · ${i.split(':')[0]} · d-${i.split(':')[1]}`])); };
+  await live(r, 'codex', 't1');
+  await live(r, 'codex', 't2');
+  assert.deepEqual(calls.at(-1).sort(), ['codex:t1', 'codex:t2']);
+  assert.equal(r.telegram.topics[1][1], 'host-a · codex · d-t2 | proj | main');
+  assert.equal(r.bridge.dashboardSessions()[1].display, 'host-a · codex · d-t2');
+  r.bridge.displayNames = () => { throw new Error('session display failed: boom; door: X'); };
+  await live(r, 'claude', 'c');
+  assert.equal(r.telegram.topics.at(-1)[1], 'host-a · claude | proj | main');
+  assert.ok(r.logs.some(l => /boom; door: X/.test(l)));
 });
 
 test('cached active Topics are renamed without replacing their Topic identity', async () => {
@@ -152,7 +167,7 @@ test('cached active Topics are renamed without replacing their Topic identity', 
     fs.writeFileSync(file, JSON.stringify({ '-100|codex:s': { topicId: 77, title: 'host-a/codex/main #4' } }));
     const r = make({ topicCacheFile: file });
     await up(r, 'codex', 's');
-    assert.deepEqual(r.telegram.renamed, [[-100, 77, 'host-a | proj | main | codex']]);
+    assert.deepEqual(r.telegram.renamed, [[-100, 77, 'host-a · codex · s | proj | main']]);
     assert.equal(r.bridge.sessions.get('codex:s').topicId, 77);
     assert.equal(r.telegram.topics.length, 0);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -230,7 +245,7 @@ function make({ config = {}, topicCacheFile = null, alertGraceMs = 20, onAlert =
   const hosts = { codex: fakeHost('codex'), claude: fakeHost('claude') };
   const logs = [];
   let t = 0;
-  const bridge = new Bridge({
+  const bridge = new Bridge({ displayNames: (ids, m) => Object.fromEntries(ids.map(i => [i, `${m} · ${i.replace(":", " · ")}`])),
     telegram, adapters: Object.values(hosts), machine: 'host-a', config: { ...baseConfig, ...config }, topicCacheFile,
     resolveContext: (cwd, h) => ({ project: cwd === '/proj' ? 'proj' : 'other', branch: h.branch ?? 'main' }),
     log: (m) => logs.push(m), now: () => t, alertGraceMs, onAlert,
@@ -383,14 +398,14 @@ test('same native refs in two sessions withdraw independently and repeated click
   assert.equal(r.telegram.answers.at(-1), 'submitted');
 });
 
-test('topics: <machine>/<agent>/<branch> in the project group, fallback otherwise, numbered per group', async () => {
+test('topics: <display> | <project> | <branch> in the project group, fallback otherwise', async () => {
   const r = make();
   await live(r, 'codex', 't1', { branch: 'feat/x' });
   await r.bridge.sessionUp('claude', { id: 's1', cwd: '/elsewhere' });
   await r.bridge.prompt('claude:s1', 'go');
   await live(r, 'codex', 't2', { branch: 'feat/x' });
-  assert.deepEqual(r.telegram.topics.slice(0, 2), [[-100, 'host-a | proj | feat/x | codex'], [-999, 'host-a | other | main | claude']]);
-  assert.match(r.telegram.topics[2][1], /^host-a \| proj \| feat\/x \| codex · [a-f0-9]{6}$/);
+  assert.deepEqual(r.telegram.topics.slice(0, 3), [[-100, 'host-a · codex · t1 | proj | feat/x'], [-999, 'host-a · claude · s1 | other | main'],
+    [-100, 'host-a · codex · t2 | proj | feat/x']]);
   assert.deepEqual(r.telegram.pinned, []);
 });
 
@@ -579,7 +594,7 @@ test('strangers are dropped; /status, /interrupt go through the host interface',
   assert.deepEqual(r.hosts.codex.injected, []);
   assert.equal(r.telegram.sent.length, before);
   await r.bridge.handleUpdate(msg(ALICE, '/status@my_bot', 100));
-  await until(() => texts(r.telegram).at(-1) === 'host-a | proj | main | codex: idle');
+  await until(() => texts(r.telegram).at(-1) === 'host-a · codex · t1 | proj | main: idle');
   await r.bridge.handleUpdate(msg(ALICE, '/interrupt', 100));
   await until(() => texts(r.telegram).at(-1) === 'interrupt sent');
   await r.bridge.handleUpdate(msg(ALICE, '/interrupt', 101));
@@ -763,10 +778,10 @@ test('dashboardSessions lists only sessions with a Topic, by their name', async 
   assert.equal(r.bridge.dashboardSessions().find((s) => s.id === 'busy').name, 'G-renamed', 'a rename shows');
 });
 
-test('a Claude session seat names its Topic and its dashboard entry', async () => {
+test('a Claude session seat names its dashboard entry, not its Topic title', async () => {
   const r = make();
   await live(r, 'claude', 'seated', { seat: 'team-b' });
-  assert.match(r.bridge.sessions.get('claude:seated').title, / \| claude:team-b$/);
+  assert.equal(r.bridge.sessions.get('claude:seated').title, 'host-a · claude · seated | proj | main');
   assert.equal(r.bridge.dashboardSessions()[0].seat, 'team-b');
   await live(r, 'claude', 'base');
   assert.equal(r.bridge.dashboardSessions()[1].seat, null);
@@ -932,14 +947,14 @@ test('fleet snapshot: native status, Topic only once confirmed, no cwd, ended se
 });
 
 test('the session name leads the Topic title and a rename retitles the Topic', async () => {
-  assert.equal(topicTitle({ name: 'fix login', machine: 'host-a', project: 'proj', branch: 'main', agent: 'codex' }), 'fix login | host-a | proj | main | codex');
-  assert.equal(topicTitle({ name: '  ', machine: 'host-a', project: 'proj', branch: 'main', agent: 'codex' }), 'host-a | proj | main | codex');
+  assert.equal(topicTitle({ name: 'fix login', display: 'host-a · codex · x', project: 'proj', branch: 'main' }), 'fix login | host-a · codex · x | proj | main');
+  assert.equal(topicTitle({ name: '  ', display: 'host-a · codex · x', project: 'proj', branch: 'main' }), 'host-a · codex · x | proj | main');
   const r = make();
   await live(r, 'codex', 'x', { name: 'first' });
-  assert.equal(r.telegram.topics.at(-1)[1], 'first | host-a | proj | main | codex');
+  assert.equal(r.telegram.topics.at(-1)[1], 'first | host-a · codex · x | proj | main');
   r.hosts.codex.emit('name', { id: 'x', name: 'second\nline' });
   await until(() => r.telegram.renamed.length === 1);
-  assert.equal(r.telegram.renamed[0][2], 'second line | host-a | proj | main | codex');
+  assert.equal(r.telegram.renamed[0][2], 'second line | host-a · codex · x | proj | main');
   assert.equal(r.bridge.dashboardSessions()[0].name, 'second line');
 });
 

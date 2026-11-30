@@ -18,7 +18,7 @@ function fixture(t, agent = 'codex') {
     sendMessage: async (...args) => { sent.push(args); return [{ message_id: 1 }]; },
     downloadAttachment: async (id) => { downloads.push(id); return Buffer.from('image fixture'); },
   };
-  const bridge = new Bridge({ telegram, adapters: [host], machine: 'test', uploadsDir,
+  const bridge = new Bridge({ displayNames: (ids, m) => Object.fromEntries(ids.map(i => [i, `${m} · ${i.replace(":", " · ")}`])), telegram, adapters: [host], machine: 'test', uploadsDir,
     config: { allowedUserIds: [42], projects: {}, fallbackChatId: -100 },
     resolveContext: () => ({ project: 'test', branch: 'main' }) });
   const message = (extra = {}) => ({ message: { chat: { id: -100 }, from: { id: 42 },

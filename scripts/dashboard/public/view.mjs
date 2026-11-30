@@ -537,7 +537,7 @@ export function searchAll(snapshot, query, { now = Date.now(), lang = 'en', max 
   for (const s of sessionsOf(snapshot)) {
     const where = [s.hostId, s.project, s.branch].filter(Boolean).join(' · ');
     const q = s.account ? (snapshot.accounts ?? []).find((a) => a.key === s.account) : undefined;
-    if (hit(s.name, s.project, s.branch, s.hostId, s.agent, s.seat, s.account, s.provider, s.repo, s.id, s.waiting, sessionAccountLabel(s, q), q?.email))
+    if (hit(s.name, s.display, s.project, s.branch, s.hostId, s.agent, s.seat, s.account, s.provider, s.repo, s.id, s.waiting, sessionAccountLabel(s, q), q?.email))
       add({ kind: 'session', title: sessionLabel(s, lang), sub: [statusLabel(s.status, lang), where].join(' · '), session: s, tab: 'sessions' });
     for (const x of s.tasks ?? []) {
       if (hit(x.label, x.kind)) add({ kind: 'task', title: x.label, sub: [t(`task.${x.kind}`, lang), countdown(now, x.startedAt), sessionLabel(s, lang), s.hostId].join(' · '), session: s, tab: 'sessions' });

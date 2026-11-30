@@ -79,7 +79,7 @@ test('schema: whitelists fields, derives a Topic link, never forwards the chat i
     session({ id: 's3', status: 'bogus' }), session({ id: 's4', status: 'unknown' }), session({ agent: 'gpt' }), session()] }));
   assert.equal(p.sessions.length, 4, 'unknown agent and duplicate dropped');
   assert.deepEqual(p.sessions.slice(2).map((s) => s.status), ['unknown', 'unknown'], 'a live session whose state is not known yet stays listed');
-  assert.deepEqual(Object.keys(p.sessions[0]).sort(), ['account', 'agent', 'branch', 'id', 'lastActivityAt', 'lastPostAt', 'mention', 'name', 'posted', 'project', 'provider', 'repo', 'seat', 'status', 'topic', 'unread']);
+  assert.deepEqual(Object.keys(p.sessions[0]).sort(), ['account', 'agent', 'branch', 'display', 'id', 'lastActivityAt', 'lastPostAt', 'mention', 'name', 'posted', 'project', 'provider', 'repo', 'seat', 'status', 'topic', 'unread']);
   assert.deepEqual(p.sessions[0].topic, { url: 'https://t.me/c/1234567890/77', closed: false });
   assert.equal(p.sessions[1].topic, null);
   assert.equal(topicUrl(-999, 5), null, 'not a supergroup');
@@ -304,7 +304,7 @@ test('end to end: bridge registry -> push -> gateway -> viewer', async () => {
   let thread = 500;
   const tg = { createForumTopic: async () => ({ message_thread_id: ++thread }), sendMessage: async () => [{ message_id: 1 }],
     editMessageText: async () => {}, editForumTopic: async () => {} };
-  const bridge = new Bridge({ telegram: tg, adapters: [codex], machine: 'host-a', resolveContext: () => ({ project: 'proj', branch: 'main' }),
+  const bridge = new Bridge({ displayNames: (ids, m) => Object.fromEntries(ids.map(i => [i, `${m} · ${i.replace(":", " · ")}`])), telegram: tg, adapters: [codex], machine: 'host-a', resolveContext: () => ({ project: 'proj', branch: 'main' }),
     config: { projects: { proj: { chatId: -1001234567890 } }, allowedUserIds: [ALICE], idleCloseMinutes: 30, deleteClosedAfterHours: 24 } });
   await bridge.sessionUp('codex', { id: 'thread-1', cwd: '/secret/home/proj' });
   await bridge.prompt('codex:thread-1', 'go');
@@ -1047,6 +1047,8 @@ test('search: every term in any field, across hosts, sessions, tasks, accounts, 
   assert.ok(kinds('OAUTH').includes('session:OAuth token refresh'), 'case-insensitive, by session name');
   assert.ok(kinds('OAUTH').includes('pull:#42 OAuth token refresh'), 'and the pull request of the same name');
   assert.deepEqual(kinds('migrate'), ['task:npm run migrate'], 'a running command');
+  m.hosts[0].sessions[0].display = 'host-a · claude · c0ffee';
+  assert.ok(kinds('c0ffee').includes('session:OAuth token refresh'), 'by the session display suffix');
   assert.ok(kinds('feature auth').every((k) => /feature\/auth|OAuth/.test(k)), 'every term must match');
   assert.ok(kinds('feature/auth').includes('branch:example/backend-api feature/auth'));
   assert.ok(kinds('alice@example').some((k) => k.startsWith('account:')), 'an account by email');

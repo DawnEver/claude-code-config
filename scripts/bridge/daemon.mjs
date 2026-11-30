@@ -27,10 +27,11 @@ import os from 'os';
 import { spawn } from 'child_process';
 import { fileURLToPath } from 'url';
 import path from 'path';
-import { randomBytes, createHash } from 'crypto';
+import { randomBytes } from 'crypto';
 import { acquireDaemonLock } from './ensure.mjs';
 import { isMain } from '../shared/is-main.mjs';
 import { readMachineName } from '../shared/machine.mjs';
+import { displayNames as nativeDisplayNames } from '../shared/native-session.mjs';
 import { TelegramClient, ATTACHMENT_LIMITS } from './telegram.mjs';
 import { CodexAdapter, CodexHomes } from './codex-adapter.mjs';
 import { CodexLocalObserver } from './codex-local.mjs';
@@ -95,12 +96,13 @@ export function cardDetail(s, { accounts = [], resources = null } = {}) {
 }
 
 /**
- * `[name | ]machine | [project |] branch | agent[ · suffix]`: the session's own name (Claude's
- * /rename or generated title, Codex's thread name) first, so a Topic list reads by task.
- * projectInTitle drops the project in a group dedicated to one repo: 'main' keeps it only on
- * main/master, 'never' always drops it.
+ * `[name | ]display | [project |] work item`: the session's own name (Claude's /rename or
+ * generated title, Codex's thread name) first, so a Topic list reads by task; `display` is
+ * dev-lab's `<machine> · <agent> · <suffix>` (shared/native-session.mjs); the work item is the
+ * session's branch. projectInTitle drops the project in a group dedicated to one repo: 'main'
+ * keeps it only on main/master, 'never' always drops it.
  */
-export function topicTitle({ name, machine, project, branch, agent, suffix = '', projectInTitle = 'always' }) {
+export function topicTitle({ name, display, project, branch, projectInTitle = 'always' }) {
   const clean = value => String(value ?? '').replace(/[|\r\n]/g, ' ').trim();
   const clip = (value, max) => {
     const chars = Array.from(value);
@@ -109,25 +111,24 @@ export function topicTitle({ name, machine, project, branch, agent, suffix = '',
   const projectName = clean(project).replace(/[-_ ]+(?:studio|lab)(?=$|[-_ ])/gi, '') || 'unknown';
   const showProject = projectInTitle === 'always' || (projectInTitle === 'main' && ['main', 'master'].includes(clean(branch)));
   const label = clean(name);
-  const head = `${label ? `${clip(label, 40)} | ` : ''}${clip(clean(machine), 24)} | ${showProject ? `${clip(projectName, 32)} | ` : ''}`;
-  const tail = ` | ${clip(clean(agent), 20)}${suffix ? ` · ${suffix}` : ''}`;
-  const available = Math.max(1, 128 - Array.from(head + tail).length);
+  const head = `${label ? `${clip(label, 40)} | ` : ''}${clip(clean(display), 44)} | ${showProject ? `${clip(projectName, 32)} | ` : ''}`;
+  const available = Math.max(1, 128 - Array.from(head).length);
   const source = Array.from(clean(branch) || 'detached');
-  const shortened = source.length > available ? source.slice(0, available - 1).join('') + '…' : source.join('');
-  return head + shortened + tail;
+  return head + (source.length > available ? source.slice(0, available - 1).join('') + '…' : source.join(''));
 }
 
 export class Bridge {
   /**
    * @param {{ telegram, adapters?: EventEmitter[], config, machine: string,
    *           resolveContext?: (cwd, hints) => {project, branch},
-   *           topicCacheFile?: string|null, log?: (msg) => void, now?: () => number }} deps
+   *           topicCacheFile?: string|null, log?: (msg) => void, now?: () => number,
+   *           displayNames?: (identities: string[], machine: string) => Record<string, string> }} deps
    */
   constructor({ telegram, adapters = [], config, machine, resolveContext = gitContext,
     topicCacheFile = null, log = () => {}, now = Date.now, alertGraceMs = ALERT_GRACE_MS,
-    uploadsDir = path.join(BRIDGE_RUNTIME_DIR, 'uploads'), telegramEnabled = true, cardFacts = () => ({}), onAlert = null }) {
+    uploadsDir = path.join(BRIDGE_RUNTIME_DIR, 'uploads'), telegramEnabled = true, cardFacts = () => ({}), onAlert = null, displayNames = nativeDisplayNames }) {
     // onAlert(alert): where an alert for the human goes when the dashboard is configured (DashboardPush.raise).
-    Object.assign(this, { telegram, config, machine, resolveContext, log, now, alertGraceMs, uploadsDir, cardFacts, onAlert });
+    Object.assign(this, { telegram, config, machine, resolveContext, log, now, alertGraceMs, uploadsDir, cardFacts, onAlert, displayNames });
     this.telegramEnabled = telegramEnabled;
     this.hosts = new Map(adapters.map((a) => [a.agent, a]));
     this.sessions = new Map();   // key -> session (lifecycle.mjs record + routing fields)
@@ -212,11 +213,8 @@ export class Bridge {
       // A Claude seat (scripts/shared/seats.mjs) names the login the session runs as; a provider, the API platform it spends instead.
       const s = { ...newSession({ key, cached, now: this.now() }), agent, id, chatId, name: sessionName(name),
         project: ctx.project, branch: ctx.branch, repo: ctx.repo ?? null, cwd, seat, provider, chain: Promise.resolve(), injected: [] };
-      s.titleOf = (suffix = '') => topicTitle({ name: s.name, machine: this.machine, project: ctx.project, branch: ctx.branch,
-        agent: seat || provider ? `${agent}:${seat ?? provider}` : agent, suffix, projectInTitle: this.config.projects[ctx.project]?.projectInTitle });
-      const base = s.base = s.title = s.titleOf();
       this.sessions.set(key, s);
-      s.title = this.#selectTitle(s, cached?.title);
+      s.title = this.#selectTitle(s);
       if (cached && cached.title !== s.title) {
         await this.#serial(s, async () => {
           try {
@@ -225,7 +223,7 @@ export class Bridge {
             this.#save(s);
           } catch (e) {
             if (TOPIC_UNCHANGED.test(e.message)) this.#save(s);
-            else { s.title = cached.title ?? base; this.#warnOnce('editForumTopic', e.message); }
+            else { s.title = cached.title; this.#warnOnce('editForumTopic', e.message); }
           }
         });
         if (this.sessions.get(key) !== s) return;
@@ -259,7 +257,7 @@ export class Bridge {
   dashboardSessions() {
     return [...this.sessions.values()].filter((s) => s.state !== 'ended' && s.topicId && s.chatId !== null)
       .map((s) => ({ s, snap: this.hosts.get(s.agent)?.statusSnapshot?.(s.id) })).map(({ s, snap }) => ({
-      id: s.id, agent: s.agent, name: s.name ?? s.title, project: s.project ?? null, branch: s.branch ?? null, seat: s.seat ?? null, provider: s.provider ?? null, repo: s.repo ?? null,
+      id: s.id, agent: s.agent, display: s.display ?? null, name: s.name ?? s.title, project: s.project ?? null, branch: s.branch ?? null, seat: s.seat ?? null, provider: s.provider ?? null, repo: s.repo ?? null,
       unread: s.unread ?? 0, mention: !!s.mention, posted: s.posted ?? 0,
       lastPostAt: s.lastPostAt != null ? new Date(s.lastPostAt).toISOString() : null,
       ...(snap?.observationOnly ? { observationOnly: true } : {}),
@@ -279,11 +277,10 @@ export class Bridge {
     const name = sessionName(raw);
     if (!s || s.name === name) return;
     s.name = name;
-    s.base = s.titleOf();
     // Behind any Topic creation in flight, so the Topic it creates is retitled too.
     await this.#serial(s, async () => {
       if (this.sessions.get(key) !== s) return;
-      const title = this.#selectTitle(s, null);
+      const title = this.#selectTitle(s);
       if (!s.topicId) { s.title = title; return; }
       if (title === s.title) return;
       try { await this.telegram.editForumTopic(s.chatId, s.topicId, title); }
@@ -333,7 +330,7 @@ export class Bridge {
     // The old session's in-flight writes land before the new owner's first one.
     x.chain = Promise.all([x.chain, y.chain]).then(() => {}, () => {});
     Object.assign(x, { chatId: y.chatId, topicId: y.topicId, statusMessageId: y.statusMessageId,
-      state: y.state, closedAt: y.closedAt, title: y.title, base: y.base });
+      state: y.state, closedAt: y.closedAt, title: y.title });
     this.#save(x);
     this.updateStatus(key).catch(err => this.#warnOnce('status-card', err.message));
   }
@@ -478,21 +475,24 @@ export class Bridge {
     s.statusText = content;
   }
 
-  #selectTitle(s, previous) {
-    const taken = new Set([...this.sessions.values()]
-      .filter(o => o !== s && o.chatId === s.chatId && (o.topicId || o.creating)).map(o => o.title));
-    const hash = createHash('sha256').update(s.key).digest('hex');
-    const suffixed = [6, 8, 10, 12, 14, 16].map((n) => s.titleOf(hash.slice(0, n)));
-    // Keep an already-derived short identity across reconnects, not historical counters.
-    if (suffixed.includes(previous) && !taken.has(previous)) return previous;
-    const title = [s.base, ...suffixed].find((t) => !taken.has(t));
-    if (!title) throw new Error('could not derive a unique live Topic title');
-    return title;
+  /**
+   * The Topic title: its display is dev-lab's, whose suffix differs from every live session's in
+   * the same group. A failing door is logged once (naming it) and the title goes without a suffix.
+   */
+  #selectTitle(s) {
+    const live = [...this.sessions.values()]
+      .filter(o => o.chatId === s.chatId && (o === s || o.topicId || o.creating)).map(o => o.key);
+    let display;
+    try { display = this.displayNames(live, this.machine)[s.key]; }
+    catch (e) { this.#warnOnce('session-display', e.message); }
+    s.display = display ?? null;
+    return topicTitle({ name: s.name, display: display ?? `${this.machine} · ${s.agent}`, project: s.project, branch: s.branch,
+      projectInTitle: this.config.projects[s.project]?.projectInTitle });
   }
 
   async #run(s, action) {
     if (action === 'create') {
-      s.title = this.#selectTitle(s, s.title);
+      s.title = this.#selectTitle(s);
       s.creating = true;
       s.statusMessageId = null; s.statusText = null;
       try {
