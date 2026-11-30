@@ -304,7 +304,7 @@ test('end to end: bridge registry -> push -> gateway -> viewer', async () => {
   let thread = 500;
   const tg = { createForumTopic: async () => ({ message_thread_id: ++thread }), sendMessage: async () => [{ message_id: 1 }],
     editMessageText: async () => {}, editForumTopic: async () => {} };
-  const bridge = new Bridge({ displayNames: (ids, m) => Object.fromEntries(ids.map(i => [i, `${m} · ${i.replace(":", " · ")}`])), telegram: tg, adapters: [codex], machine: 'host-a', resolveContext: () => ({ project: 'proj', branch: 'main' }),
+  const bridge = new Bridge({ sessionPrs: () => ({}), displayNames: (ids, m) => Object.fromEntries(ids.map(i => [i, `${m} · ${i.replace(":", " · ")}`])), telegram: tg, adapters: [codex], machine: 'host-a', resolveContext: () => ({ project: 'proj', branch: 'main' }),
     config: { projects: { proj: { chatId: -1001234567890 } }, allowedUserIds: [ALICE], idleCloseMinutes: 30, deleteClosedAfterHours: 24 } });
   await bridge.sessionUp('codex', { id: 'thread-1', cwd: '/secret/home/proj' });
   await bridge.prompt('codex:thread-1', 'go');
@@ -1203,4 +1203,9 @@ test('a deploy applies the usage store migrations before it uploads the Worker',
   assert.deepEqual(calls.map((c) => c.slice(0, 3)), [['d1', 'migrations', 'apply'], ['deploy', '--config', calls[1][2]]]);
   assert.ok(calls[0].includes('agents-usage') && calls[0].includes('--remote'));
   assert.ok(calls[1].includes('dash.example') && calls[1].includes('abc1234'));
+});
+
+test('every mock session carries the display the bridge snapshot does', () => {
+  const sessions = mockDashboard(0).hosts.flatMap(h => h.sessions);
+  for (const s of sessions) assert.match(s.display, new RegExp(`^${s.hostId} · ${s.agent} · [0-9a-f]+$`));
 });

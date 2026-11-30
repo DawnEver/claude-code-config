@@ -9,7 +9,7 @@ export function mockDashboard(now = Date.now()) {
   const t = (sec) => new Date(now - sec * 1000).toISOString();
   const acct = { claude: 'claude:a', codex: 'codex:b' };
   const s = (hostId, stale, id, agent, project, branch, status, sec, topic, seat = null, name = null, unread = 0, mention = false) =>
-    ({ id, hostId, agent, name, project, branch, seat, status, unread, mention, lastActivityAt: t(sec), stale, topic, account: acct[agent] });
+    ({ id, hostId, agent, display: `${hostId} · ${agent} · ${id.slice(0, 6)}`, name, project, branch, seat, status, unread, mention, lastActivityAt: t(sec), stale, topic, account: acct[agent] });
   return { schemaVersion: 1, generatedAt: t(0), mock: true, hosts: [
     { id: 'host-a', online: true, lastSeen: t(4), config: { editable: { 'bridge.idleCloseMinutes': 30, 'bridge.deleteClosedAfterHours': 24, 'bridge.dashboard.everySeconds': 15, 'bridge.projects.backend-api.projectInTitle': 'always' }, localOverrides: [], facts: { bridge: true, allowedUsers: 1, approvalsFromTelegram: false, codexSources: ['cli'], dashboardError: null } }, sessions: [
       { ...s('host-a', false, '0b6c4e1a-1111', 'claude', 'backend-api', 'feature/auth', 'working', 12, { url: 'https://t.me/c/1000000001/12', closed: false }, 'team-a', 'OAuth token refresh', 3), repo: 'github.com/example/backend-api',
