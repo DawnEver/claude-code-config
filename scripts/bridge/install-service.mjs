@@ -7,15 +7,17 @@
 // macOS:   launchd LaunchAgent (~/Library/LaunchAgents), KeepAlive.
 // Linux:   systemd --user unit, Restart=on-failure.
 //
-// The daemon path goes through the ~/.claude/scripts link, never the checkout path, so a
-// moved clone only needs setup re-run. The service definitions themselves are machine-
-// local by nature (they name this host's node binary). Idempotent: install overwrites.
+// The daemon runs from the runtime worktree (RUNTIME_CHECKOUT_DIR, kept by runtime-checkout.mjs),
+// never from the checkout setup updates: a live daemon would block fast-forwarding that checkout.
+// The service definitions are machine-local by nature (they name this host's node binary).
+// Idempotent: install overwrites.
 
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { spawnSync } from 'child_process';
 import { isMain } from '../shared/is-main.mjs';
+import { RUNTIME_CHECKOUT_DIR } from './runtime-paths.mjs';
 
 export const SERVICE_NAME = 'cc-config-bridge';
 const LAUNCHD_LABEL = 'com.cc-config.bridge';
@@ -28,9 +30,9 @@ const q = (s) => `"${String(s).replace(/"/g, '\\"')}"`;
  * Pure plan: files to write and commands to run for each action on `platform`.
  * @returns {{ files: {path, content}[], install: string[][], uninstall: string[][], status: string[][], remove: string[] }}
  */
-export function planService({ platform = process.platform, home = os.homedir(), nodePath = process.execPath,
-  envPath = process.env.PATH ?? '', uid = process.getuid?.() ?? 0 } = {}) {
-  const daemon = path.join(home, '.claude', 'scripts', 'bridge', 'daemon.mjs');
+export function planService({ platform = process.platform, home = os.homedir(), runtimeDir = RUNTIME_CHECKOUT_DIR,
+  nodePath = process.execPath, envPath = process.env.PATH ?? '', uid = process.getuid?.() ?? 0 } = {}) {
+  const daemon = path.join(runtimeDir, 'scripts', 'bridge', 'daemon.mjs');
   const log = path.join(home, '.claude', 'bridge', 'daemon.log');
   if (platform === 'win32') {
     // A per-user Run key, not a Task Scheduler ONLOGON task: creating one of those needs an
