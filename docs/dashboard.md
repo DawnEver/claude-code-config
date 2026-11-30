@@ -83,6 +83,8 @@ no API, no authentication.
   exported; `Bridge.dashboardSessions()` is the one place that decides it.
 - **Name**: the session's own name (its `/rename`, else its native title), else its Topic title
   -- never the project name, which is the row's meta.
+- **Display**: dev-lab's session display `<machine> · <agent> · <suffix>` (the Topic title's, see bridge.md),
+  in the row's meta in place of the host, and searched; null when its door failed.
 - **Waiting**: a `needs_approval` / `needs_input` session carries `waiting` (at most
   `WAITING_MAX` = 300 characters, dropped at the boundary for any other status): what it waits
   for — Claude's channel permission request (`Bash: <description>`), else the Notification's

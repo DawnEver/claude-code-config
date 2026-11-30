@@ -200,7 +200,7 @@ async function ipcRig({ approvalsFromTelegram = true, waitMs = 5000 } = {}) {
   fs.writeFileSync(settingsAlways, JSON.stringify({ toolPermission: 'always-proceed' }));
   const telegram = fakeTelegram();
   const ALICE = 42;
-  const bridge = new Bridge({
+  const bridge = new Bridge({ displayNames: (ids, m) => Object.fromEntries(ids.map(i => [i, `${m} · ${i.replace(":", " · ")}`])),
     telegram, adapters: [claude, agy], machine: 'host-a', alertGraceMs: 60000,
     config: { projects: { proj: { chatId: -100 } }, fallbackChatId: -999, allowedUserIds: [ALICE], approvalsFromTelegram, idleCloseMinutes: 30, deleteClosedAfterHours: 24 },
     resolveContext: () => ({ project: 'proj', branch: 'main' }),

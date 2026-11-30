@@ -43,7 +43,8 @@ function parseSession(s) {
   const url = t && topicUrl(t.chatId, t.topicId);
   return {
     // name: its rename / native title, else its Topic title (Bridge.dashboardSessions).
-    id, agent: s.agent, name: text(s.name, 200), project: text(s.project), branch: text(s.branch, 200), seat: text(s.seat, 64), account: text(s.account, 200),
+    // display: dev-lab's `<machine> · <agent> · <suffix>` (shared/native-session.mjs), null when its door failed.
+    id, agent: s.agent, display: text(s.display, 128), name: text(s.name, 200), project: text(s.project), branch: text(s.branch, 200), seat: text(s.seat, 64), account: text(s.account, 200),
     // The API platform the session spends instead of a subscription; null = a subscription.
     provider: isProvider(s.provider) ? s.provider : null,
     // The forge repository of its working tree (shared/repo-key.mjs): the Code tab's link to it.

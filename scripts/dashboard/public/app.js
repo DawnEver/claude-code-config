@@ -259,7 +259,8 @@ function sessionRow(s, opts = {}) {
   const time = el('span', `chat-time${u.unread ? ' fresh' : ''}`, chatTime(s.lastActivityAt, Date.now(), timeFormat()));
   top.append(el('span', 'title', sessionLabel(s, lang)), time);
   const bottom = el('div', 'chat-bottom');
-  const where = [s.name && !inProject && s.project, (inProject || withHost) && s.hostId, s.branch].filter(Boolean);
+  // dev-lab's session display (`<machine> · <agent> · <suffix>`) names the machine itself.
+  const where = [s.name && !inProject && s.project, s.display ?? ((inProject || withHost) && s.hostId), s.branch].filter(Boolean);
   const tasks = taskView(s.tasks, Date.now());
   // What runs is its own lines below and the tasks icon's count, not words on this line.
   const sub = el('span', 'sub', [statusLabel(status, lang), replyTime(s, Date.now(), pref.replyStyle, lang), ...where,
