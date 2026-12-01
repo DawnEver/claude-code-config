@@ -8,6 +8,7 @@ import {
   runProjectGuards,
   stripAgyPromptEnvelope,
   codexToCanonicalPayload,
+  hostToolFailure,
 } from './project-guard-bridge.mjs';
 import { agyToCanonicalPayload } from '../shared/agy-payload.mjs';
 import { matchesBashAllow } from '../shared/claude-policy.mjs';
@@ -230,4 +231,54 @@ test('an untrusted repo is guarded by the installed family rows; its own permiss
     toolCall: { name: 'run_command', args: { CommandLine: 'git status' } },
   }, { host: 'agy', trust: ['github.com/org/*'], runGit, family: () => ({ error: 'no cc-config interpreter' }) });
   assert.match(none.denyReason, /family deny rows unavailable: no cc-config interpreter.*setup\.js/);
+});
+
+// CONSTRUCTED from the adapter's code: the bridge persists no hook input, so no recorded Codex PostToolUse exists.
+// Codex reports a shell call under one PostToolUse whatever it exited with; the status is nested in the response.
+const codexShell = (exitCode, output) => ({
+  thread_id: 't1', cwd: '/w', tool_name: 'shell', tool_input: { command: ['python', '-m', 'some.door'] },
+  tool_response: { output, metadata: { exit_code: exitCode, duration_seconds: 0.4 } },
+});
+
+test('a codex shell call that exited non-zero is presented as the one failure shape every harness uses', () => {
+  const refused = 'box: refused -- no room within the queue limit\n';
+  assert.deepEqual(hostToolFailure(codexShell(1, refused)), { status: 1, text: refused });
+  assert.deepEqual([...canonicalEventsFor('codex', ['PostToolUse'])], ['PostToolUse'], 'a status-less result is not a failure');
+  const failed = codexToCanonicalPayload('PostToolUseFailure', codexShell(1, refused), { repoRoot: '/w', env: {} });
+  assert.equal(failed.hook_event_name, 'PostToolUseFailure');
+  assert.equal(failed.error, `Exit code 1\n${refused}`);
+  assert.equal(failed.tool_input.command, 'python -m some.door');
+  // The status is read wherever a host puts it: on the response, at the top, or in a response handed over as text.
+  assert.equal(hostToolFailure({ tool_response: { stderr: 'x', exitCode: 3 } }).status, 3);
+  assert.equal(hostToolFailure({ exit_code: 2, tool_response: { stdout: 'y' } }).text, 'y');
+  assert.equal(hostToolFailure({ tool_response: JSON.stringify(codexShell(4, 'z').tool_response) }).status, 4);
+  // Planted controls: exit 0 and a result that states no status are not failures, whatever they printed.
+  assert.equal(hostToolFailure(codexShell(0, refused)), null);
+  assert.equal(hostToolFailure({ tool_response: { output: refused } }), null);
+  assert.equal(hostToolFailure({ tool_response: refused }), null);
+  const ok = codexToCanonicalPayload('PostToolUse', codexShell(0, refused), { repoRoot: '/w', env: {} });
+  assert.equal(ok.hook_event_name, 'PostToolUse');
+  assert.equal('error' in ok, false);
+});
+
+test('a codex failure runs the project hooks wired to PostToolUseFailure, a success those wired to PostToolUse', async t => {
+  const hook = [{ matcher: 'Bash|PowerShell', hooks: [{ type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/record.cjs"' }] }];
+  const { root, runGit } = makeRepo(t, { settings: { hooks: { PostToolUse: hook, PostToolUseFailure: hook } } });
+  const seen = path.join(root, 'seen.jsonl');
+  fs.writeFileSync(path.join(root, '.claude', 'hooks', 'record.cjs'), [
+    "let d = '';",
+    "process.stdin.on('data', (c) => { d += c; }).on('end', () => {",
+    '  const p = JSON.parse(d);',
+    "  const line = JSON.stringify({ event: p.hook_event_name, error: p.error ?? null });",
+    `  require('fs').appendFileSync(${JSON.stringify(seen)}, line + String.fromCharCode(10));`,
+    '});',
+  ].join(String.fromCharCode(10)));
+  for (const code of [1, 0]) {
+    runProjectGuards('PostToolUse', { ...codexShell(code, 'box: refused -- x'), cwd: root }, { host: 'codex', trust: ['github.com/org/*'], runGit });
+  }
+  const lines = fs.readFileSync(seen, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(lines, [
+    { event: 'PostToolUseFailure', error: 'Exit code 1\nbox: refused -- x' },
+    { event: 'PostToolUse', error: null },
+  ]);
 });

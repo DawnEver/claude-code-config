@@ -51,6 +51,39 @@ function readJsonObject(file) {
   } catch { return null; }
 }
 
+/** The names a host tool result carries its exit status under: at its top, in the response, or in its metadata. */
+const EXIT_KEYS = ['exit_code', 'exitCode', 'returncode', 'return_code', 'exit_status'];
+/** Where a failed call's own text is, most specific first. */
+const FAILURE_TEXT_KEYS = ['stderr', 'aggregated_output', 'aggregatedOutput', 'output', 'stdout'];
+
+function toolResponseObject(input) {
+  let response = input.tool_response;
+  if (typeof response === 'string' && response.trimStart().startsWith('{')) {
+    try { response = JSON.parse(response); } catch { return {}; }
+  }
+  return response && typeof response === 'object' && !Array.isArray(response) ? response : {};
+}
+
+/**
+ * `{ status, text }` when a host tool result states a NON-ZERO exit status, else `null`.
+ * A host that reports a failed shell call under its ordinary PostToolUse (Codex) says "failed" only here; the
+ * canonical payload says it the one way every project hook reads: the PostToolUseFailure event and an `error`.
+ */
+export function hostToolFailure(input = {}) {
+  const response = toolResponseObject(input);
+  const metadata = response.metadata && typeof response.metadata === 'object' ? response.metadata : {};
+  for (const table of [input, response, metadata]) {
+    for (const key of EXIT_KEYS) {
+      if (Number.isInteger(table[key])) {
+        if (table[key] === 0) return null;
+        const text = FAILURE_TEXT_KEYS.map((k) => response[k]).find((v) => typeof v === 'string' && v) ?? '';
+        return { status: table[key], text };
+      }
+    }
+  }
+  return null;
+}
+
 /** Normalize a Codex native hook input onto the canonical Claude snake_case hook payload. */
 export function codexToCanonicalPayload(claudeEvent, input = {}, { repoRoot, env = process.env, isSubagent = false } = {}) {
   const cwd = input.cwd || repoRoot || process.cwd();
@@ -74,6 +107,10 @@ export function codexToCanonicalPayload(claudeEvent, input = {}, { repoRoot, env
       : {}),
   };
   if (isSubagent && sessionId && !out.agent_id) out.agent_id = sessionId;
+  if (claudeEvent === 'PostToolUseFailure' && typeof out.error !== 'string') {
+    const failed = hostToolFailure(input);
+    if (failed) out.error = `Exit code ${failed.status}\n${failed.text}`;
+  }
   return out;
 }
 
@@ -221,7 +258,7 @@ function resolveCanonicalEvent(host, hostEvent, input, isSubagent) {
     if (hostEvent === 'SessionStart') return 'SessionStart';
     if (hostEvent === 'PreToolUse') return 'PreToolUse';
     if (hostEvent === 'UserPromptSubmit') return 'UserPromptSubmit';
-    if (hostEvent === 'PostToolUse') return 'PostToolUse';
+    if (hostEvent === 'PostToolUse') return input.error || hostToolFailure(input) ? 'PostToolUseFailure' : 'PostToolUse';
     if (hostEvent === 'Stop') return isSubagent ? 'SubagentStop' : 'Stop';
     if (hostEvent === 'SessionEnd') return 'SessionEnd';
     return null;
