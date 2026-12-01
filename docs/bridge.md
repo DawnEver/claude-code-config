@@ -402,6 +402,12 @@ which emits the standard events. A call fails open and silent within ~1.2 s when
    `~/.claude/bridge/daemon.lock` before polling Telegram, so at most one survives. A lock
    or runtime file written before the last boot is stale even if its pid was reused.
 
+**Updating a checkout live sessions hold**: `node scripts/setup/setup.js --update` fast-forwards the
+checkout, then runs its new setup (runtime worktree to the new head, daemon replaced, the runtime
+server registered in every config dir). A channel server still running from the checkout is named, never
+stopped: it is a stdio child of its session and serves from memory; its next launch runs from the runtime
+worktree (`scripts/bridge/live-update.mjs`).
+
 ## Using it
 
 In a session's Topic (allowlisted senders only):

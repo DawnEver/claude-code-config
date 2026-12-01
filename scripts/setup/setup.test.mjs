@@ -30,14 +30,15 @@ const fakeHome = () => {
 
 test('parseSetupArgs: reads the flags setup understands', () => {
   assert.deepEqual(parseSetupArgs(['--replace']), {
-    replace: true, initSyncDir: false, syncDir: undefined, syncDirFlagPresent: false,
+    replace: true, update: false, initSyncDir: false, syncDir: undefined, syncDirFlagPresent: false,
     machine: undefined, machineFlagPresent: false,
   });
   assert.deepEqual(parseSetupArgs(['--sync-dir', '/x', '--init-sync-dir']), {
-    replace: false, initSyncDir: true, syncDir: '/x', syncDirFlagPresent: true,
+    replace: false, update: false, initSyncDir: true, syncDir: '/x', syncDirFlagPresent: true,
     machine: undefined, machineFlagPresent: false,
   });
   assert.equal(parseSetupArgs(['-r']).replace, true);
+  assert.equal(parseSetupArgs(['--update']).update, true);
 });
 
 test('parseSetupArgs: --machine <NAME>', () => {
