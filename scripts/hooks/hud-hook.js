@@ -4,6 +4,10 @@ import os from 'os';
 import fs from 'fs';
 import { PassThrough } from 'stream';
 import { spawn } from 'child_process';
+import { armDeadline } from '../shared/hook-deadline.mjs';
+
+// A status line abandoned by the harness ends itself (hook-deadline.mjs) instead of waiting on its stdin forever.
+armDeadline('hud-hook');
 
 function getLatestPluginPath() {
     const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
