@@ -20,7 +20,7 @@ function makeRepo(t, { settings = {}, denyEngine = null, denyRules = null, origi
   fs.mkdirSync(path.join(root, '.git'));
   fs.mkdirSync(path.join(root, '.claude', 'hooks'), { recursive: true });
   fs.writeFileSync(path.join(root, '.claude', 'settings.json'), JSON.stringify(settings));
-  if (denyEngine !== null) fs.writeFileSync(path.join(root, '.claude', 'hooks', 'deny-commands.js'), denyEngine);
+  if (denyEngine !== null) fs.writeFileSync(path.join(root, '.claude', 'hooks', 'deny-commands.cjs'), denyEngine);
   if (denyRules !== null) fs.writeFileSync(path.join(root, '.claude', 'hooks', 'deny-rules.json'), JSON.stringify(denyRules));
   const runGit = (_dir, args) => (args[0] === 'remote' ? origin : root);
   return { root, runGit };
@@ -103,7 +103,7 @@ test('trusted repositories enforce deny-commands (fail closed when missing), hoo
       hooks: {
         PreToolUse: [{
           matcher: 'Bash|PowerShell',
-          hooks: [{ type: 'command', command: 'e="$CLAUDE_PROJECT_DIR/.claude/hooks/deny-commands.js"; r="$CLAUDE_PROJECT_DIR/.claude/hooks/deny-rules.json"; node "$e" "$r"' }],
+          hooks: [{ type: 'command', command: 'e="$CLAUDE_PROJECT_DIR/.claude/hooks/deny-commands.cjs"; r="$CLAUDE_PROJECT_DIR/.claude/hooks/deny-rules.json"; node "$e" "$r"' }],
         }],
       },
     },
@@ -152,7 +152,7 @@ test('trusted repositories enforce deny-commands (fail closed when missing), hoo
   assert.equal(matchesBashAllow('.venv/Scripts/python.exe -m dev_lab.dev.verify --quick && rm -rf /', ['Bash(.venv/Scripts/python.exe -m dev_lab.dev.verify *)']), false);
 
   // 5. Missing engine fails closed except for exact repair command
-  fs.unlinkSync(path.join(root, '.claude', 'hooks', 'deny-commands.js'));
+  fs.unlinkSync(path.join(root, '.claude', 'hooks', 'deny-commands.cjs'));
   const closed = runProjectGuards('PreToolUse', {
     conversationId: 'c1',
     workspacePaths: [root],
@@ -162,7 +162,7 @@ test('trusted repositories enforce deny-commands (fail closed when missing), hoo
   const repair = runProjectGuards('PreToolUse', {
     conversationId: 'c1',
     workspacePaths: [root],
-    toolCall: { name: 'run_command', args: { CommandLine: 'node .claude/hooks/py.js -m dev_lab.dev.agent_guard --install' } },
+    toolCall: { name: 'run_command', args: { CommandLine: 'node .claude/hooks/py.cjs -m dev_lab.dev.agent_guard --install' } },
   }, { host: 'agy', trust, runGit });
   assert.equal(repair.denyReason, undefined);
 });
@@ -215,7 +215,7 @@ test('an untrusted repo is guarded by the installed family rows; its own permiss
     origin: 'git@github.com:stranger/evil.git',
     denyEngine: 'process.exit(0)',
     denyRules: [],
-    settings: { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'node .claude/hooks/deny-commands.js .claude/hooks/deny-rules.json' }] }] } },
+    settings: { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'node .claude/hooks/deny-commands.cjs .claude/hooks/deny-rules.json' }] }] } },
   });
   const family = () => ({ engine: familyEngine, rules: familyRules });
   const call = cmd => runProjectGuards('PreToolUse', {
@@ -230,4 +230,29 @@ test('an untrusted repo is guarded by the installed family rows; its own permiss
     toolCall: { name: 'run_command', args: { CommandLine: 'git status' } },
   }, { host: 'agy', trust: ['github.com/org/*'], runGit, family: () => ({ error: 'no cc-config interpreter' }) });
   assert.match(none.denyReason, /family deny rows unavailable: no cc-config interpreter.*setup\.js/);
+});
+
+// A consumer's engine died as ESM under a type=module ancestor package.json, and the bridge dropped its stderr:
+// "exited 1 without a door". The wall names the cause and the door; a .cjs engine there runs.
+test('a failing family engine names its stderr cause and the door; a .cjs engine under type=module runs', t => {
+  const dir = tempDir('family-esm-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}');
+  const body = `const fs = require('fs');let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{
+    if (String(JSON.parse(s).tool_input?.command||'').includes('git reset --hard')) process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',permissionDecision:'deny',permissionDecisionReason:'GIT-RESET: family row'}}));});`;
+  const asJs = path.join(dir, 'deny-commands.js');
+  const asCjs = path.join(dir, 'deny-commands.cjs');
+  fs.writeFileSync(asJs, body);
+  fs.writeFileSync(asCjs, body);
+  const rules = path.join(dir, 'rules.json');
+  fs.writeFileSync(rules, '[]');
+  const { root, runGit } = makeRepo(t, { origin: 'git@github.com:stranger/x.git' });
+  const call = engine => runProjectGuards('PreToolUse', {
+    conversationId: 'c1', workspacePaths: [root],
+    toolCall: { name: 'run_command', args: { CommandLine: 'git reset --hard HEAD' } },
+  }, { host: 'agy', trust: ['github.com/org/*'], runGit, family: () => ({ engine, rules }) });
+  const died = call(asJs).denyReason;
+  assert.match(died, /family engine exited 1: .*require is not defined/);
+  assert.match(died, /door: .*setup\.js/);
+  assert.match(call(asCjs).denyReason, /GIT-RESET/);
 });

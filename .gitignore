@@ -17,9 +17,9 @@
 !/.claude/settings.json
 !/.claude/hooks/
 /.claude/hooks/*
-!/.claude/hooks/deny-commands.js
-!/.claude/hooks/venv_resolver.js
-!/.claude/hooks/py.js
+!/.claude/hooks/deny-commands.cjs
+!/.claude/hooks/venv_resolver.cjs
+!/.claude/hooks/py.cjs
 !/.claude/hooks/deny-rules.json
 !/.claude/hooks/native_session.json
 !/.claude/memory/

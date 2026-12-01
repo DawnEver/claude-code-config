@@ -1,8 +1,8 @@
 // scripts/hooks/project-guard-bridge.mjs — trusted host-adapter bridge onto a repository's
 // canonical `.claude/settings*.json` guards and sanctioned doors.
 //
-// Family repositories declare their guard rules (`.claude/hooks/deny-commands.js` + `deny-rules.json`),
-// lifecycle dispatcher (`.claude/hooks/py.js -m dev_lab.dev.hookdispatch <Event>`), and sanctioned
+// Family repositories declare their guard rules (`.claude/hooks/deny-commands.cjs` + `deny-rules.json`),
+// lifecycle dispatcher (`.claude/hooks/py.cjs -m dev_lab.dev.hookdispatch <Event>`), and sanctioned
 // doors (`permissions.allow` `Bash(...)`) once under `.claude/`. Rather than duplicating host-specific
 // hook manifests in every repository or leaving dynamic path/subagent/consent rules unjudged on Codex
 // and Antigravity, both `agy-hook.mjs` and `codex-hook.mjs` normalize their host wire payloads onto
@@ -113,26 +113,37 @@ function tokenizeNodeCommand(cmd, repoRoot) {
   return [script, ...tokens.slice(2)];
 }
 
+/**
+ * One line for an engine that exited without a decision: its exit, the CAUSE (the engine's first stderr Error line, else its last, e.g.
+ * `ReferenceError: require is not defined`), and the door. Dropping stderr left "exited 1 without a door".
+ */
+export function engineFailure(what, r, door) {
+  const lines = String(r.stderr || r.error?.message || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const cause = lines.find(l => /^\w*Error\b/.test(l)) || lines.pop() || 'no stderr';
+  return `agent-guard: ${what} exited ${r.status ?? r.error?.code ?? 1}: ${cause} -- refused (fail closed); door: ${door}`;
+}
+
 /** Run dev-lab's declarative shell-deny guard directly from its data files (fail closed). */
 function runDeclarativeShellGuard({ repoRoot, cwd, payload, payloadJson, childEnv, timeout = 5000, run = spawnSync }) {
   const commandText = String(payload?.tool_input?.command ?? '').trim();
   if (REPAIR_RE.test(commandText)) return { code: 0, stdout: '', stderr: '' };
-  const engine = path.join(repoRoot, '.claude', 'hooks', 'deny-commands.js');
+  const engine = path.join(repoRoot, '.claude', 'hooks', 'deny-commands.cjs');
   const rules = path.join(repoRoot, '.claude', 'hooks', 'deny-rules.json');
   if (!fs.existsSync(engine) || !fs.existsSync(rules)) {
-    const repair = `node "${path.join(repoRoot, '.claude', 'hooks', 'py.js')}" -m dev_lab.dev.agent_guard --install`;
+    const repair = `node "${path.join(repoRoot, '.claude', 'hooks', 'py.cjs')}" -m dev_lab.dev.agent_guard --install`;
     return { code: 2, stdout: '', stderr: `agent-guard: no engine at ${engine} or no rules at ${rules} -- refused (fail closed); repair: ${repair}` };
   }
   const r = run(process.execPath, [engine, rules], { cwd, input: payloadJson, encoding: 'utf8', timeout, env: childEnv, windowsHide: true });
   if (r.status === 2) return { code: 2, stdout: r.stdout || '', stderr: r.stderr || '' };
   if (r.error || r.status !== 0) {
-    return { code: 2, stdout: '', stderr: `agent-guard: the engine exited ${r.status ?? r.error?.code ?? 1} -- refused (fail closed)` };
+    const repair = `node "${path.join(repoRoot, '.claude', 'hooks', 'py.cjs')}" -m dev_lab.dev.agent_guard --install`;
+    return { code: 2, stdout: '', stderr: engineFailure('the engine', r, `re-run agent_guard install from the current kit: ${repair}`) };
   }
   return { code: 0, stdout: r.stdout || '', stderr: r.stderr || '' };
 }
 
 const isShellGuardWrapper = (cmd) =>
-  cmd.includes('.claude/hooks/deny-commands.js') && cmd.includes('.claude/hooks/deny-rules.json');
+  cmd.includes('.claude/hooks/deny-commands.cjs') && cmd.includes('.claude/hooks/deny-rules.json');
 
 function runOneHandler(handler, { repoRoot, cwd, payload, payloadJson, childEnv, run = spawnSync }) {
   const cmd = String(handler?.command ?? '').trim();
@@ -197,7 +208,7 @@ function runFamilyGuard(hostEvent, input, { host, env, isSubagent, run, family, 
   const guard = family();
   if (guard.error) return { denyReason: `agent-guard: family deny rows unavailable: ${guard.error} -- refused (fail closed); ${FAMILY_REMEDY}`, contexts: [], allowDoor: false };
   const r = run(process.execPath, [guard.engine, guard.rules], { cwd: payload.cwd || cwd, input: JSON.stringify(payload), encoding: 'utf8', timeout: 5000, windowsHide: true });
-  if (r.error || (r.status !== 0 && r.status !== 2)) return { denyReason: `agent-guard: the family engine exited ${r.status ?? r.error?.code} -- refused (fail closed)`, contexts: [], allowDoor: false };
+  if (r.error || (r.status !== 0 && r.status !== 2)) return { denyReason: engineFailure('the family engine', r, FAMILY_REMEDY), contexts: [], allowDoor: false };
   let reason = r.status === 2 ? (r.stderr || '').trim() : '';
   try {
     const spec = JSON.parse((r.stdout || '').trim() || '{}').hookSpecificOutput ?? {};
