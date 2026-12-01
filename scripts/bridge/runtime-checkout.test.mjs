@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { installBridge } from './runtime-checkout.mjs';
+import { installBridge, placeRuntime } from './runtime-checkout.mjs';
 
 // A fake git: `rev-parse HEAD` answers per directory; every call is recorded.
 const fakeGit = (heads, { exists = true } = {}) => {
@@ -41,4 +41,14 @@ test('a failed move skips the reinstall: the runtime never moves without one, no
   let reinstalled = 0;
   assert.equal(installBridge({ checkout: '/co', runtime: '/rt', git, exists: () => true, reinstall: () => ++reinstalled }), false);
   assert.equal(reinstalled, 0);
+});
+
+test('placeRuntime adds a missing worktree at the checkout HEAD and leaves an existing one where it is', () => {
+  const missing = fakeGit({}, { exists: false });
+  assert.equal(placeRuntime({ checkout: '/co', runtime: '/rt', git: missing.git, exists: missing.exists }), true);
+  assert.deepEqual(missing.calls, ['-C /co worktree add --detach /rt HEAD']);
+  const present = fakeGit({ '/co': 'bbb', '/rt': 'aaa' });
+  assert.equal(placeRuntime({ checkout: '/co', runtime: '/rt', git: present.git, exists: present.exists }), true);
+  assert.deepEqual(present.calls, [], 'never moved here: only installBridge moves it, with the reinstall');
+  assert.equal(placeRuntime({ checkout: '/co', runtime: '/rt', git: () => ({ status: 128, stdout: '' }), exists: () => false }), false);
 });
