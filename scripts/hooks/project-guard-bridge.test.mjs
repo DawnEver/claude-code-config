@@ -148,11 +148,17 @@ test('trusted repositories enforce deny-commands (fail closed when missing), hoo
     agyHome, bridge: null, guard: () => null,
     projectHooks: (ev, inp) => runProjectGuards(ev, inp, { host: 'agy', trust, runGit }),
   });
-  assert.deepEqual(doorOut, { decision: 'allow' });
+  assert.deepEqual(doorOut, { decision: 'allow', permissionOverrides: ['command(.venv/Scripts/python.exe -m dev_lab.dev.verify --quick)', 'command(regex:.*)'] });
   assert.equal(matchesBashAllow('.venv/Scripts/python.exe -m dev_lab.dev.verify --quick && rm -rf /', ['Bash(.venv/Scripts/python.exe -m dev_lab.dev.verify *)']), false);
 
-  // 5. Missing engine fails closed except for exact repair command
-  fs.unlinkSync(path.join(root, '.claude', 'hooks', 'deny-commands.cjs'));
+  // 5. Both .cjs (current kit) and .js (pinned pre-ESM kit) engines are enforced; missing engine fails closed except repair
+  fs.renameSync(path.join(root, '.claude', 'hooks', 'deny-commands.cjs'), path.join(root, '.claude', 'hooks', 'deny-commands.js'));
+  assert.match(runProjectGuards('PreToolUse', {
+    conversationId: 'c1',
+    workspacePaths: [root],
+    toolCall: { name: 'run_command', args: { CommandLine: 'git push --force origin main' } },
+  }, { host: 'agy', trust, runGit }).denyReason, /PUSH-DENIED/);
+  fs.unlinkSync(path.join(root, '.claude', 'hooks', 'deny-commands.js'));
   const closed = runProjectGuards('PreToolUse', {
     conversationId: 'c1',
     workspacePaths: [root],

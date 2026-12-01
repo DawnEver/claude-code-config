@@ -27,7 +27,7 @@ import { execFileSync, spawn } from 'child_process';
 import { createHash } from 'crypto';
 import { isMain } from '../shared/is-main.mjs';
 import { inspectCodexHooks } from './codex-hooks.mjs';
-import { inspectAgyConfig, agyInstalled, untrustedWorkspaces } from './agy-config.mjs';
+import { inspectAgyConfig, agyInstalled, untrustedWorkspaces, agyPermissionsDrift } from './agy-config.mjs';
 import { readMachineRepos } from '../shared/machine-repos.mjs';
 import { readMarketDir } from '../shared/market-dir.mjs';
 import { inspectProtectedPluginCaches, inspectPluginCacheLock } from './update-codex-plugins.mjs';
@@ -828,7 +828,8 @@ export function runChecks({ syncDir = getSyncDir(), repoRoot = sourceDir, home =
 // agy's hooks.json / plugins.json are merged, not linked, so the link table cannot see a lost
 // managed part; like Codex, an installed hook that never ran is a silent gap.
 export function checkAgyConfig({ agyHome = agyDir, scriptsDir = path.join(claudeDir, 'scripts'), marketDir = null, repos = null,
-  settingsFile = path.join(path.dirname(agyHome), 'antigravity-cli', 'settings.json') } = {}) {
+  settingsFile = path.join(path.dirname(agyHome), 'antigravity-cli', 'settings.json'),
+  claudeSettingsFile = path.join(path.dirname(scriptsDir), 'settings.json') } = {}) {
   if (!agyInstalled(agyHome)) return [];
   const state = inspectAgyConfig({ agyDir: agyHome, scriptsDir, marketDir });
   const fix = 'run setup (it merges the managed parts and preserves user entries)';
@@ -838,6 +839,8 @@ export function checkAgyConfig({ agyHome = agyDir, scriptsDir = path.join(claude
   if (!state.plugins) out.push(finding('FAIL', 'agy-plugins', 'agy plugins.json lacks the current cc-market entry', fix));
   const untrusted = repos ? untrustedWorkspaces({ settingsFile, repos }) : [];
   if (untrusted.length) out.push(finding('FAIL', 'agy-trust', `agy trustedWorkspaces lacks declared checkouts: ${untrusted.join(', ')}`, fix));
+  const permDrift = agyPermissionsDrift({ settingsFile, claudeSettingsFile });
+  if (permDrift.length) out.push(finding('FAIL', 'agy-permissions', `agy settings.json permissions lacks projected Claude shell rules (${permDrift.join(', ')})`, fix));
   if (state.installed && !state.executed) out.push(finding('WARN', 'agy-native-hooks', 'agy hooks are installed but their execution has not been observed',
     `not observed: ${Object.entries(state.events).filter(([, v]) => !v.executed).map(([name]) => name).join(', ')}; start an agy session`));
   return out;
