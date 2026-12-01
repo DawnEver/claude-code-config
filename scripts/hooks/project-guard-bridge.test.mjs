@@ -233,35 +233,35 @@ test('an untrusted repo is guarded by the installed family rows; its own permiss
   assert.match(none.denyReason, /family deny rows unavailable: no cc-config interpreter.*setup\.js/);
 });
 
-// CONSTRUCTED from the adapter's code: the bridge persists no hook input, so no recorded Codex PostToolUse exists.
-// Codex reports a shell call under one PostToolUse whatever it exited with; the status is nested in the response.
-const codexShell = (exitCode, output) => ({
+// SYNTHETIC, and NOT what Codex sends: a host payload that DOES state an exit status, nested in its response.
+// It pins what a stated status means wherever a host puts one; real Codex states none (codexReal below).
+const statedShell = (exitCode, output) => ({
   thread_id: 't1', cwd: '/w', tool_name: 'shell', tool_input: { command: ['python', '-m', 'some.door'] },
   tool_response: { output, metadata: { exit_code: exitCode, duration_seconds: 0.4 } },
 });
 
-test('a codex shell call that exited non-zero is presented as the one failure shape every harness uses', () => {
+test('a host shell result that STATES a non-zero exit is presented as the one failure shape every harness uses', () => {
   const refused = 'box: refused -- no room within the queue limit\n';
-  assert.deepEqual(hostToolFailure(codexShell(1, refused)), { status: 1, text: refused });
+  assert.deepEqual(hostToolFailure(statedShell(1, refused)), { status: 1, text: refused });
   assert.deepEqual([...canonicalEventsFor('codex', ['PostToolUse'])], ['PostToolUse'], 'a status-less result is not a failure');
-  const failed = codexToCanonicalPayload('PostToolUseFailure', codexShell(1, refused), { repoRoot: '/w', env: {} });
+  const failed = codexToCanonicalPayload('PostToolUseFailure', statedShell(1, refused), { repoRoot: '/w', env: {} });
   assert.equal(failed.hook_event_name, 'PostToolUseFailure');
   assert.equal(failed.error, `Exit code 1\n${refused}`);
   assert.equal(failed.tool_input.command, 'python -m some.door');
   // The status is read wherever a host puts it: on the response, at the top, or in a response handed over as text.
   assert.equal(hostToolFailure({ tool_response: { stderr: 'x', exitCode: 3 } }).status, 3);
   assert.equal(hostToolFailure({ exit_code: 2, tool_response: { stdout: 'y' } }).text, 'y');
-  assert.equal(hostToolFailure({ tool_response: JSON.stringify(codexShell(4, 'z').tool_response) }).status, 4);
+  assert.equal(hostToolFailure({ tool_response: JSON.stringify(statedShell(4, 'z').tool_response) }).status, 4);
   // Planted controls: exit 0 and a result that states no status are not failures, whatever they printed.
-  assert.equal(hostToolFailure(codexShell(0, refused)), null);
+  assert.equal(hostToolFailure(statedShell(0, refused)), null);
   assert.equal(hostToolFailure({ tool_response: { output: refused } }), null);
   assert.equal(hostToolFailure({ tool_response: refused }), null);
-  const ok = codexToCanonicalPayload('PostToolUse', codexShell(0, refused), { repoRoot: '/w', env: {} });
+  const ok = codexToCanonicalPayload('PostToolUse', statedShell(0, refused), { repoRoot: '/w', env: {} });
   assert.equal(ok.hook_event_name, 'PostToolUse');
   assert.equal('error' in ok, false);
 });
 
-test('a codex failure runs the project hooks wired to PostToolUseFailure, a success those wired to PostToolUse', async t => {
+test('a stated failure runs the project hooks wired to PostToolUseFailure, a stated success those wired to PostToolUse', async t => {
   const hook = [{ matcher: 'Bash|PowerShell', hooks: [{ type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/record.cjs"' }] }];
   const { root, runGit } = makeRepo(t, { settings: { hooks: { PostToolUse: hook, PostToolUseFailure: hook } } });
   const seen = path.join(root, 'seen.jsonl');
@@ -274,11 +274,65 @@ test('a codex failure runs the project hooks wired to PostToolUseFailure, a succ
     '});',
   ].join(String.fromCharCode(10)));
   for (const code of [1, 0]) {
-    runProjectGuards('PostToolUse', { ...codexShell(code, 'box: refused -- x'), cwd: root }, { host: 'codex', trust: ['github.com/org/*'], runGit });
+    runProjectGuards('PostToolUse', { ...statedShell(code, 'box: refused -- x'), cwd: root }, { host: 'codex', trust: ['github.com/org/*'], runGit });
   }
   const lines = fs.readFileSync(seen, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.deepEqual(lines, [
     { event: 'PostToolUseFailure', error: 'Exit code 1\nbox: refused -- x' },
     { event: 'PostToolUse', error: null },
   ]);
+});
+
+// The shape Codex 0.172.0 really hands a PostToolUse hook for a shell call, built from its SOURCE at tag
+// rust-v0.172.0 (command_input in codex-rs/hooks/src/events/post_tool_use.rs for the fields; post_tool_use_response
+// in codex-rs/core/src/tools/context.rs for the response): tool_response is ONE SCALAR STRING and no exit status is
+// anywhere. Not a recorded payload: the bridge persists no hook input.
+const codexReal = (output) => ({
+  session_id: 's1', turn_id: 'turn-1', transcript_path: null, cwd: '/w', hook_event_name: 'PostToolUse',
+  model: 'a-model', permission_mode: 'default', tool_name: 'shell', tool_input: { command: 'python -m some.door' },
+  tool_response: output, tool_use_id: 'call-1',
+});
+
+test('a statusless codex shell result passes through unchanged as PostToolUse: no failure is inferred from output', () => {
+  const refused = 'box: refused -- no room within the queue limit\n';
+  assert.equal(hostToolFailure(codexReal(refused)), null, 'identical output of exit 0 and non-zero cannot be told apart');
+  assert.deepEqual([...canonicalEventsFor('codex', ['PostToolUse'])], ['PostToolUse']);
+  const out = codexToCanonicalPayload('PostToolUse', codexReal(refused), { repoRoot: '/w', env: {} });
+  assert.equal(out.hook_event_name, 'PostToolUse');
+  assert.equal(out.tool_response, refused, 'the scalar response is handed on as it came');
+  assert.equal('error' in out, false);
+});
+
+test('review controls: a scalar response beside a top-level status, and an empty error over a nested status, lose nothing', () => {
+  const refused = 'box: refused -- no room within the queue limit';
+  // 1. A top-level exit_code=1 with a SCALAR (non-JSON) tool_response: the refusal is the scalar itself.
+  const scalar = { exit_code: 1, tool_name: 'shell', tool_input: { command: 'x' }, tool_response: refused };
+  assert.deepEqual(hostToolFailure(scalar), { status: 1, text: refused });
+  assert.equal(codexToCanonicalPayload('PostToolUseFailure', scalar, { repoRoot: '/w', env: {} }).error, `Exit code 1\n${refused}`);
+  // 2. A present but EMPTY error states nothing: the nested exit 1 and its refusal are still presented.
+  const masked = { ...statedShell(1, refused), error: '' };
+  assert.equal(codexToCanonicalPayload('PostToolUseFailure', masked, { repoRoot: '/w', env: {} }).error, `Exit code 1\n${refused}`);
+  // Planted control: an error that does say something is kept as the host said it.
+  const said = { ...statedShell(1, refused), error: 'the host said this' };
+  assert.equal(codexToCanonicalPayload('PostToolUseFailure', said, { repoRoot: '/w', env: {} }).error, 'the host said this');
+});
+
+test('the event a codex PostToolUse maps to follows only what the payload states', async t => {
+  const hook = [{ matcher: 'Bash|PowerShell', hooks: [{ type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/record.cjs"' }] }];
+  const { root, runGit } = makeRepo(t, { settings: { hooks: { PostToolUse: hook, PostToolUseFailure: hook } } });
+  const seen = path.join(root, 'seen.jsonl');
+  fs.writeFileSync(path.join(root, '.claude', 'hooks', 'record.cjs'), [
+    "let d = '';",
+    "process.stdin.on('data', (c) => { d += c; }).on('end', () => {",
+    '  const p = JSON.parse(d);',
+    `  require('fs').appendFileSync(${JSON.stringify(seen)}, p.hook_event_name + String.fromCharCode(10));`,
+    '});',
+  ].join(String.fromCharCode(10)));
+  const refused = 'box: refused -- x';
+  const run = (input) => runProjectGuards('PostToolUse', { ...input, cwd: root }, { host: 'codex', trust: ['github.com/org/*'], runGit });
+  run(codexReal(refused));                                   // statusless: unknown, handed on as PostToolUse
+  run({ ...codexReal(refused), exit_code: 1 });              // scalar + stated status: a failure
+  run({ ...statedShell(1, refused), error: '' });            // empty error over a nested status: a failure
+  run({ ...codexReal(refused), error: '' });                 // empty error, no status: still unknown
+  assert.deepEqual(fs.readFileSync(seen, 'utf8').trim().split('\n'), ['PostToolUse', 'PostToolUseFailure', 'PostToolUseFailure', 'PostToolUse']);
 });

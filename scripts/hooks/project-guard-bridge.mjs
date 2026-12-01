@@ -65,23 +65,35 @@ function toolResponseObject(input) {
 }
 
 /**
- * `{ status, text }` when a host tool result states a NON-ZERO exit status, else `null`.
- * A host that reports a failed shell call under its ordinary PostToolUse (Codex) says "failed" only here; the
- * canonical payload says it the one way every project hook reads: the PostToolUseFailure event and an `error`.
+ * `{ status, text }` when a host tool result STATES a non-zero exit status, else `null`.
+ *
+ * Only a stated status is read; a failure is never inferred from output. Codex 0.172.0 states none: its
+ * PostToolUse hands a shell call's output over as one scalar string with no exit status (read at tag
+ * rust-v0.172.0: `post_tool_use_response` in codex-rs/core/src/tools/context.rs, `command_input` in
+ * codex-rs/hooks/src/events/post_tool_use.rs), so a real Codex shell result is STATUSLESS here and passes through
+ * unchanged as PostToolUse. A payload that does state one -- another host, a later Codex -- is presented the one way
+ * every project hook reads a failure: the PostToolUseFailure event and an `error`.
+ * The text is the response itself when it is a scalar string, else its most specific text field.
  */
 export function hostToolFailure(input = {}) {
   const response = toolResponseObject(input);
   const metadata = response.metadata && typeof response.metadata === 'object' ? response.metadata : {};
+  const scalar = typeof input.tool_response === 'string' && !Object.keys(response).length ? input.tool_response : '';
   for (const table of [input, response, metadata]) {
     for (const key of EXIT_KEYS) {
       if (Number.isInteger(table[key])) {
         if (table[key] === 0) return null;
-        const text = FAILURE_TEXT_KEYS.map((k) => response[k]).find((v) => typeof v === 'string' && v) ?? '';
+        const text = scalar || (FAILURE_TEXT_KEYS.map((k) => response[k]).find((v) => typeof v === 'string' && v) ?? '');
         return { status: table[key], text };
       }
     }
   }
   return null;
+}
+
+/** Whether a host payload carries an `error` that says something: an empty one states nothing and masks nothing. */
+function statesError(value) {
+  return typeof value === 'string' ? value.trim() !== '' : Boolean(value);
 }
 
 /** Normalize a Codex native hook input onto the canonical Claude snake_case hook payload. */
@@ -107,7 +119,7 @@ export function codexToCanonicalPayload(claudeEvent, input = {}, { repoRoot, env
       : {}),
   };
   if (isSubagent && sessionId && !out.agent_id) out.agent_id = sessionId;
-  if (claudeEvent === 'PostToolUseFailure' && typeof out.error !== 'string') {
+  if (claudeEvent === 'PostToolUseFailure' && !statesError(out.error)) {
     const failed = hostToolFailure(input);
     if (failed) out.error = `Exit code ${failed.status}\n${failed.text}`;
   }
@@ -258,7 +270,7 @@ function resolveCanonicalEvent(host, hostEvent, input, isSubagent) {
     if (hostEvent === 'SessionStart') return 'SessionStart';
     if (hostEvent === 'PreToolUse') return 'PreToolUse';
     if (hostEvent === 'UserPromptSubmit') return 'UserPromptSubmit';
-    if (hostEvent === 'PostToolUse') return input.error || hostToolFailure(input) ? 'PostToolUseFailure' : 'PostToolUse';
+    if (hostEvent === 'PostToolUse') return statesError(input.error) || hostToolFailure(input) ? 'PostToolUseFailure' : 'PostToolUse';
     if (hostEvent === 'Stop') return isSubagent ? 'SubagentStop' : 'Stop';
     if (hostEvent === 'SessionEnd') return 'SessionEnd';
     return null;
