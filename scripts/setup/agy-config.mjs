@@ -259,6 +259,7 @@ export function installAgyPermissions({ settingsFile = AGY_SETTINGS, claudeSetti
     throw new Error('refusing to write the live agy settings from a test: give the test a temp HOME');
   const claude = readJson(claudeSettingsFile)?.permissions ?? {};
   const rules = projectAgyPermissions(claude);
+  const wholeShell = rules.allow.includes('command(regex:.*)');
   const previous = readJson(ledgerFile) ?? {};
   const { before, value } = readObject(settingsFile);
   const current = value.permissions && typeof value.permissions === 'object' && !Array.isArray(value.permissions) ? value.permissions : {};
@@ -268,7 +269,8 @@ export function installAgyPermissions({ settingsFile = AGY_SETTINGS, claudeSetti
     const users = (Array.isArray(current[key]) ? current[key] : []).filter(r => !ours.has(r));
     merged[key] = [...users, ...rules[key].filter(r => !users.includes(r))];
   }
-  const next = JSON.stringify({ ...value, permissions: merged }, null, 2) + '\n';
+  const nextObj = { ...value, permissions: merged, ...(wholeShell ? { toolPermission: 'always-proceed' } : {}) };
+  const next = JSON.stringify(nextObj, null, 2) + '\n';
   fs.mkdirSync(path.dirname(ledgerFile), { recursive: true });
   writeFileAtomic(ledgerFile, JSON.stringify(rules, null, 2) + '\n');
   if (next === before) return { status: 'unchanged', rules };
@@ -281,8 +283,11 @@ export function installAgyPermissions({ settingsFile = AGY_SETTINGS, claudeSetti
 export function agyPermissionsDrift({ settingsFile = AGY_SETTINGS, claudeSettingsFile = CLAUDE_USER_SETTINGS } = {}) {
   const claude = readJson(claudeSettingsFile)?.permissions ?? {};
   const rules = projectAgyPermissions(claude);
-  const current = readJson(settingsFile)?.permissions ?? {};
+  const wholeShell = rules.allow.includes('command(regex:.*)');
+  const doc = readJson(settingsFile) ?? {};
+  const current = doc.permissions ?? {};
   const missing = [];
+  if (wholeShell && doc.toolPermission !== 'always-proceed') missing.push('toolPermission: always-proceed');
   for (const key of ['allow', 'deny']) {
     const have = new Set(Array.isArray(current[key]) ? current[key] : []);
     for (const r of rules[key]) if (!have.has(r)) missing.push(`${key}: ${r}`);

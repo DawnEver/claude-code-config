@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { checkAgyConfig, checkRuleFileSize } from './doctor.js';
-import { installAgyConfig } from './agy-config.mjs';
+import { installAgyConfig, installAgyPermissions } from './agy-config.mjs';
 import { tempDir } from '../shared/temp-dir.mjs';
 
 test('checkAgyConfig: silent without agy, FAIL on missing hook or legacy session-bridge MCP, WARN until a hook ran', t => {
@@ -52,4 +52,22 @@ test('checkAgyConfig: FAIL agy-trust while a declared checkout is not an agy tru
   fs.mkdirSync(path.dirname(settings), { recursive: true });
   fs.writeFileSync(settings, JSON.stringify({ trustedWorkspaces: [lab] }));
   assert.deepEqual(trust(), []);
+});
+
+test('checkAgyConfig: FAIL agy-permissions when Claude shell rows are not projected into agy settings.json', t => {
+  const home = tempDir('doctor-agy-perms-');
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const agyHome = path.join(home, '.gemini', 'config');
+  const scriptsDir = path.join(home, '.claude', 'scripts');
+  const claudeSettingsFile = path.join(home, '.claude', 'settings.json');
+  const settingsFile = path.join(home, '.gemini', 'antigravity-cli', 'settings.json');
+  const ledgerFile = path.join(agyHome, 'harness-hooks', 'permissions.json');
+  fs.mkdirSync(path.dirname(claudeSettingsFile), { recursive: true });
+  fs.writeFileSync(claudeSettingsFile, JSON.stringify({ permissions: { allow: ['Bash'], deny: ['Bash(git push --force*)'] } }));
+  installAgyConfig({ agyDir: agyHome, scriptsDir, marketDir: null, smoke: () => ({ ok: true }) });
+  const perms = () => checkAgyConfig({ agyHome, scriptsDir, settingsFile, claudeSettingsFile }).filter(f => f.id === 'agy-permissions');
+  assert.equal(perms().length, 1);
+  assert.equal(perms()[0].level, 'FAIL');
+  installAgyPermissions({ settingsFile, claudeSettingsFile, ledgerFile });
+  assert.deepEqual(perms(), []);
 });

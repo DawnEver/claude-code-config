@@ -113,30 +113,48 @@ function tokenizeNodeCommand(cmd, repoRoot) {
   return [script, ...tokens.slice(2)];
 }
 
+export function engineFailure(what, r, door) {
+  const lines = String(r.stderr || r.error?.message || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const cause = lines.find(l => /^\w*Error\b/.test(l)) || lines.pop() || 'no stderr';
+  return `agent-guard: ${what} exited ${r.status ?? r.error?.code ?? 1}: ${cause} -- refused (fail closed); door: ${door}`;
+}
+
+/** Resolve whichever hook script extension (`.cjs` after dev-lab ESM migration, `.js` on older pins) the repo ships. */
+function resolveHookScript(repoRoot, stem) {
+  for (const ext of ['.cjs', '.js']) {
+    const p = path.join(repoRoot, '.claude', 'hooks', `${stem}${ext}`);
+    if (fs.existsSync(p)) return p;
+  }
+  return path.join(repoRoot, '.claude', 'hooks', `${stem}.cjs`);
+}
+
 /** Run dev-lab's declarative shell-deny guard directly from its data files (fail closed). */
 function runDeclarativeShellGuard({ repoRoot, cwd, payload, payloadJson, childEnv, timeout = 5000, run = spawnSync }) {
   const commandText = String(payload?.tool_input?.command ?? '').trim();
   if (REPAIR_RE.test(commandText)) return { code: 0, stdout: '', stderr: '' };
-  const engine = path.join(repoRoot, '.claude', 'hooks', 'deny-commands.js');
+  const engine = resolveHookScript(repoRoot, 'deny-commands');
+  const launcher = resolveHookScript(repoRoot, 'py');
   const rules = path.join(repoRoot, '.claude', 'hooks', 'deny-rules.json');
+  const repair = `node "${launcher}" -m dev_lab.dev.agent_guard --install`;
   if (!fs.existsSync(engine) || !fs.existsSync(rules)) {
-    const repair = `node "${path.join(repoRoot, '.claude', 'hooks', 'py.js')}" -m dev_lab.dev.agent_guard --install`;
     return { code: 2, stdout: '', stderr: `agent-guard: no engine at ${engine} or no rules at ${rules} -- refused (fail closed); repair: ${repair}` };
   }
   const r = run(process.execPath, [engine, rules], { cwd, input: payloadJson, encoding: 'utf8', timeout, env: childEnv, windowsHide: true });
   if (r.status === 2) return { code: 2, stdout: r.stdout || '', stderr: r.stderr || '' };
   if (r.error || r.status !== 0) {
-    return { code: 2, stdout: '', stderr: `agent-guard: the engine exited ${r.status ?? r.error?.code ?? 1} -- refused (fail closed)` };
+    return { code: 2, stdout: '', stderr: engineFailure('the engine', r, `re-run agent_guard install from the current kit: ${repair}`) };
   }
   return { code: 0, stdout: r.stdout || '', stderr: r.stderr || '' };
 }
 
 const isShellGuardWrapper = (cmd) =>
-  cmd.includes('.claude/hooks/deny-commands.js') && cmd.includes('.claude/hooks/deny-rules.json');
+  (cmd.includes('.claude/hooks/deny-commands.cjs') || cmd.includes('.claude/hooks/deny-commands.js'))
+  && cmd.includes('.claude/hooks/deny-rules.json');
 
 function runOneHandler(handler, { repoRoot, cwd, payload, payloadJson, childEnv, run = spawnSync }) {
   const cmd = String(handler?.command ?? '').trim();
   if (!cmd) return { code: 0, stdout: '', stderr: '' };
+  if (REPAIR_RE.test(String(payload?.tool_input?.command ?? '').trim())) return { code: 0, stdout: '', stderr: '' };
   const timeout = Math.min(Math.max(Number(handler?.timeout || 5) * 1000, 1000), 15000);
   if (isShellGuardWrapper(cmd)) {
     return runDeclarativeShellGuard({ repoRoot, cwd, payload, payloadJson, childEnv, timeout, run });

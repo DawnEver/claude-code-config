@@ -183,6 +183,7 @@ test('permissions: projects Claude shell allow/deny into agy command rules, keep
   assert.deepEqual(agyPermissionsDrift({ settingsFile, claudeSettingsFile }), []);
   let s = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
   assert.equal(s.theme, 'dark');
+  assert.equal(s.toolPermission, 'always-proceed');
   assert.deepEqual(s.permissions.ask, ['command(rm)']);
   assert.deepEqual(s.permissions.allow, ['command(npm test)', 'command(regex:.*)']);
   assert.deepEqual(s.permissions.deny, ['command(regex:^git push --force.*$)', 'command(regex:^git reset --hard.*$)']);
