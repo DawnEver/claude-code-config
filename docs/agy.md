@@ -71,7 +71,7 @@ lives in `scripts/shared/agy-payload.mjs`.
 
 For repositories whose `origin` matches `~/.claude/trusted-origins` (`isTrustedRepo`),
 `scripts/hooks/project-guard-bridge.mjs` projects both `agy` and `codex` events onto the
-repository's canonical `.claude/settings*.json` hooks (`deny-commands.js` + `deny-rules.json`
+repository's canonical `.claude/settings*.json` hooks (`deny-commands.cjs` + `deny-rules.json`
 fail-closed, `dev_lab.dev.hookdispatch <Event>`) and `permissions.allow` `Bash(...)` doors —
 achieving zero per-repo configuration duplication while refusing to execute hooks from untrusted
 external clones.

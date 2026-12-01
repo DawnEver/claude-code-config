@@ -1,8 +1,8 @@
 // scripts/hooks/project-guard-bridge.mjs — trusted host-adapter bridge onto a repository's
 // canonical `.claude/settings*.json` guards and sanctioned doors.
 //
-// Family repositories declare their guard rules (`.claude/hooks/deny-commands.js` + `deny-rules.json`),
-// lifecycle dispatcher (`.claude/hooks/py.js -m dev_lab.dev.hookdispatch <Event>`), and sanctioned
+// Family repositories declare their guard rules (`.claude/hooks/deny-commands.cjs` + `deny-rules.json`),
+// lifecycle dispatcher (`.claude/hooks/py.cjs -m dev_lab.dev.hookdispatch <Event>`), and sanctioned
 // doors (`permissions.allow` `Bash(...)`) once under `.claude/`. Rather than duplicating host-specific
 // hook manifests in every repository or leaving dynamic path/subagent/consent rules unjudged on Codex
 // and Antigravity, both `agy-hook.mjs` and `codex-hook.mjs` normalize their host wire payloads onto
@@ -113,6 +113,10 @@ function tokenizeNodeCommand(cmd, repoRoot) {
   return [script, ...tokens.slice(2)];
 }
 
+/**
+ * One line for an engine that exited without a decision: its exit, the CAUSE (the engine's first stderr Error line, else its last, e.g.
+ * `ReferenceError: require is not defined`), and the door. Dropping stderr left "exited 1 without a door".
+ */
 export function engineFailure(what, r, door) {
   const lines = String(r.stderr || r.error?.message || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
   const cause = lines.find(l => /^\w*Error\b/.test(l)) || lines.pop() || 'no stderr';
@@ -218,7 +222,7 @@ function runFamilyGuard(hostEvent, input, { host, env, isSubagent, run, family, 
   const guard = family();
   if (guard.error) return { denyReason: `agent-guard: family deny rows unavailable: ${guard.error} -- refused (fail closed); ${FAMILY_REMEDY}`, contexts: [], allowDoor: false };
   const r = run(process.execPath, [guard.engine, guard.rules], { cwd: payload.cwd || cwd, input: JSON.stringify(payload), encoding: 'utf8', timeout: 5000, windowsHide: true });
-  if (r.error || (r.status !== 0 && r.status !== 2)) return { denyReason: `agent-guard: the family engine exited ${r.status ?? r.error?.code} -- refused (fail closed)`, contexts: [], allowDoor: false };
+  if (r.error || (r.status !== 0 && r.status !== 2)) return { denyReason: engineFailure('the family engine', r, FAMILY_REMEDY), contexts: [], allowDoor: false };
   let reason = r.status === 2 ? (r.stderr || '').trim() : '';
   try {
     const spec = JSON.parse((r.stdout || '').trim() || '{}').hookSpecificOutput ?? {};

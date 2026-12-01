@@ -42,7 +42,7 @@ test('a checkout with no dev-lab door has nothing to preflight: the stop passes'
     assert.deepEqual(readReceipts(bare), { status: null, said: '' });
     assert.equal(decide({ last_assistant_message: ASK, cwd: bare }), null);
     fs.mkdirSync(path.join(bare, '.claude', 'hooks'), { recursive: true });
-    fs.writeFileSync(path.join(bare, '.claude', 'hooks', 'py.js'), '');
+    fs.writeFileSync(path.join(bare, '.claude', 'hooks', 'py.cjs'), '');
     const calls = [];
     const got = readReceipts(bare, { run: (cmd, args) => { calls.push(args.slice(1)); return { status: 1, stdout: '', stderr: 'none' }; } });
     assert.deepEqual(calls, [['-m', 'dev_lab.ops.consent', 'receipts']]);
