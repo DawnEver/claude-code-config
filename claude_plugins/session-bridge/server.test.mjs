@@ -471,3 +471,14 @@ test('a channel whose probes find a claude above its own claude registers nested
     assert.equal(session.claudePid, 300);
   } finally { ch.link.stop(); }
 });
+
+test('a user /fork (claude daemon -> --bg-pty-host -> claude --fork-session) is a main session; a claude -p inside it is not', () => {
+  const fork = { pid: 40, cmd: '/u/.local/bin/claude.exe --session-id f --fork-session --resume /u/.claude/jobs/f/parent-transcript.jsonl' };
+  const host = { pid: 39, cmd: '/u/.local/bin/claude.exe --bg-pty-host pipe-x 223 59 -- /u/.local/bin/claude.exe --fork-session' };
+  const daemon = { pid: 38, cmd: '/u/.local/bin/claude.exe daemon run --origin transient' };
+  const wmi = { pid: 37, cmd: 'WmiPrvSE.exe' };
+  assert.equal(isMainSession({ ppid: 40, claudePid: undefined, ancestors: [fork, host, daemon, wmi] }), true);
+  const inner = { pid: 41, cmd: '/u/.local/bin/claude.exe -p hi' };
+  assert.equal(isMainSession({ ppid: 41, claudePid: '40', ancestors: [inner, { pid: 42, cmd: 'bash.exe' }, fork, host, daemon, wmi] }), false,
+    'PLANTED CONTROL: a claude started inside the fork is nested');
+});

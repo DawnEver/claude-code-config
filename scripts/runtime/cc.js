@@ -85,10 +85,22 @@ if (serve) {
 try { applyGlobalDefaults(accountFile(configDir(env))); } catch { /* ignore */ }
 // The bridge channel's MCP registration can vanish with a recreated `.claude.json`, and the
 // session would then run unbridged without a word. Best-effort, like the line above.
+// The server lives in the runtime worktree, which only setup used to place: a host that had not
+// re-run setup registered a file that did not exist, and every session after it (a /fork too)
+// started no channel and never had a Topic (2026-12-01). So a launch places a missing worktree.
 try {
   const bridge = readBridgeConfig();
-  if ((bridge.botToken || bridge.dashboard) && ensureChannelServer(accountFile(configDir(env)), channelServerPath(RUNTIME_CHECKOUT_DIR))) {
-    console.log('[cc] Registered the session-bridge channel server for this config dir');
+  if (bridge.botToken || bridge.dashboard) {
+    const { existsSync } = await import('fs');
+    const server = channelServerPath(RUNTIME_CHECKOUT_DIR);
+    if (!existsSync(server)) {
+      const { placeRuntime } = await import('../bridge/runtime-checkout.mjs');
+      const { fileURLToPath } = await import('url');
+      if (!placeRuntime({ checkout: fileURLToPath(new URL('../..', import.meta.url)), runtime: RUNTIME_CHECKOUT_DIR })) {
+        console.error(`[cc] Could not place the bridge runtime worktree at ${RUNTIME_CHECKOUT_DIR}; this session has no Telegram Topic. Run: node ~/.claude/scripts/setup/setup.js`);
+      }
+    }
+    if (ensureChannelServer(accountFile(configDir(env)), server)) console.log('[cc] Registered the session-bridge channel server for this config dir');
   }
 } catch { /* ignore */ }
 

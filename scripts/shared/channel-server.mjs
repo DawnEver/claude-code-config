@@ -22,19 +22,27 @@ const readConfig = (file) => {
 const norm = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
 const samePath = (a, b) => typeof a === 'string' && norm(a) === norm(b);
 
-/** 'ok' | 'missing' | 'stale' (registered at another path) | 'no-config' (absent or unreadable). */
-export function channelServerState(file, serverPath) {
+/**
+ * 'ok' | 'missing' | 'stale' (registered at another path) | 'dangling' (registered at a file that
+ * does not exist: Claude Code starts no channel, so every session there, a /fork included, runs
+ * unbridged) | 'no-config' (absent or unreadable).
+ */
+export function channelServerState(file, serverPath, { exists = fs.existsSync } = {}) {
   const config = readConfig(file);
   if (!config) return 'no-config';
   const entry = config.mcpServers?.[CHANNEL_SERVER];
   if (!entry) return 'missing';
-  return samePath(entry.args?.[0], serverPath) ? 'ok' : 'stale';
+  if (typeof entry.args?.[0] !== 'string' || !exists(entry.args[0])) return 'dangling';
+  return samePath(entry.args[0], serverPath) ? 'ok' : 'stale';
 }
 
-/** Register the channel server in a `.claude.json`; true when written. Never creates or repairs one. */
-export function ensureChannelServer(file, serverPath) {
+/**
+ * Register the channel server in a `.claude.json`; true when written. Never creates or repairs one,
+ * and never registers a server file that does not exist (that would start no channel at all).
+ */
+export function ensureChannelServer(file, serverPath, { exists = fs.existsSync } = {}) {
   const config = readConfig(file);
-  if (!config || channelServerState(file, serverPath) === 'ok') return false;
+  if (!config || !exists(serverPath) || channelServerState(file, serverPath, { exists }) === 'ok') return false;
   config.mcpServers = { ...config.mcpServers, [CHANNEL_SERVER]: { type: 'stdio', command: 'node', args: [serverPath], env: {} } };
   // Write-then-rename: a running session may read this file at any moment.
   const tmp = `${file}.${process.pid}.tmp`;

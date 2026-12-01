@@ -679,8 +679,9 @@ export function checkChannelServer({ bridged = Boolean(readBridgeConfig().botTok
   for (const { alias, dir } of dirs) {
     const state = channelServerState(accountFile(dir, home), server);
     if (state === 'ok' || state === 'no-config') continue;
-    out.push(finding('FAIL', 'channel-server', `${alias ? `seat ${alias}` : 'base'}: session-bridge MCP server is ${state === 'stale' ? 'registered at another path' : 'not registered'}; ccc sessions there are not bridged`,
-      'the next ccc launch re-registers it, or run node ~/.claude/scripts/setup/setup.js'));
+    const what = { stale: 'registered at another path', dangling: 'registered at a file that does not exist', missing: 'not registered' }[state];
+    out.push(finding('FAIL', 'channel-server', `${alias ? `seat ${alias}` : 'base'}: session-bridge MCP server is ${what}; ccc sessions there are not bridged`,
+      'the next ccc launch places the runtime worktree and re-registers it, or run node ~/.claude/scripts/setup/setup.js; a session already running keeps no channel until restarted'));
   }
   return out;
 }
