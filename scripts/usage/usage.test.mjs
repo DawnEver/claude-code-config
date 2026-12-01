@@ -20,8 +20,8 @@ const T0 = Date.parse('2026-10-20T10:00:00Z');
 test('explicit homes scope Codex transcript roots and unknown-account attribution', () => {
   const home = tempDir('usage-homes-');
   try {
-    const one = sources(home, { codexHomes: [path.join(home, 'one')], machine: 'host' }).filter(s => s.agent === 'codex');
-    const two = sources(home, { codexHomes: [path.join(home, 'two')], machine: 'host' }).filter(s => s.agent === 'codex');
+    const one = sources(home, { codexHomes: [path.join(home, 'one')], machine: 'host', records: () => [] }).filter(s => s.agent === 'codex');
+    const two = sources(home, { codexHomes: [path.join(home, 'two')], machine: 'host', records: () => [] }).filter(s => s.agent === 'codex');
     assert.equal(one.length, 2);
     assert.equal(one[0].root, path.join(home, 'one', 'sessions'));
     assert.equal(one[1].root, path.join(home, 'one', 'archived_sessions'));
@@ -116,7 +116,7 @@ test('a collector login change never relabels historical Codex turns as the curr
       { timestamp: iso(20), type: 'token_usage_record', payload: { turn_id: 'T1', usage: usage(100, 0, 5, 0) } },
     ]));
     const collect = email => new UsageScanner({ cursorFile: path.join(home, `${email}.cursor`), project: () => 'repo',
-      sources: () => sources(home, { codexHomes: [codexHome], machine: 'host', codexEmail: () => email }) }).collect();
+      sources: () => sources(home, { codexHomes: [codexHome], machine: 'host', codexEmail: () => email, records: () => [] }) }).collect();
     const before = await collect('one@example.com');
     const after = await collect('two@example.com');
     assert.equal(before.turns.length, 1);
@@ -204,7 +204,7 @@ test('readOnlySql: one SELECT, nothing that writes, literals and comments do not
   }
 });
 
-const turnRow = (over = {}) => ({ agent: 'claude', session: 'S1', turn: 'p1', model: 'claude-opus-5-5', account: 'claude:a|o', seat: null, project: 'proj',
+const turnRow = (over = {}) => ({ agent: 'claude', session: 'S1', turn: 'p1', model: 'claude-opus-5-5', provider: { claude: 'anthropic', codex: 'openai', agy: 'google' }[over.agent ?? 'claude'], account: 'claude:a|o', seat: null, project: 'proj',
   branch: 'main', origin: 'human', client: 'cli', started_at: T0, ended_at: T0 + 60000, calls: 3, input: 10, cache_read: 1000, cache_write: 100, output: 50,
   reasoning: 5, tools: '{"Bash":2}', ...over });
 
@@ -341,20 +341,21 @@ test('store: a filter narrows series, totals and cost; each list is a facet of t
 test('store: usage_hours always equals turns grouped by hour, through grow, move, re-send and delete', async () => {
   const db = fakeD1();
   const empty = { turns: [], costs: [], quota: [], resources: [] };
-  const direct = () => db.sqlite.prepare(`SELECT started_at / 3600000 * 3600000 AS hour, agent, COALESCE(project, '') AS project, model, machine,
+  const direct = () => db.sqlite.prepare(`SELECT started_at / 3600000 * 3600000 AS hour, agent, provider, COALESCE(project, '') AS project, model, machine,
     COUNT(*) AS turns, SUM(input) AS input, SUM(cache_read) AS cache_read, SUM(cache_write) AS cache_write, SUM(output) AS output,
-    SUM(ended_at - started_at) AS active_ms FROM turns GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2, 3, 4, 5`).all().map((r) => ({ ...r }));
-  const rolled = () => db.sqlite.prepare('SELECT * FROM usage_hours ORDER BY 1, 2, 3, 4, 5').all().map((r) => ({ ...r }));
+    SUM(ended_at - started_at) AS active_ms FROM turns GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY 1, 2, 3, 4, 5, 6`).all().map((r) => ({ ...r }));
+  const rolled = () => db.sqlite.prepare('SELECT * FROM usage_hours ORDER BY 1, 2, 3, 4, 5, 6').all().map((r) => ({ ...r }));
   const step = async (turns, label) => { await ingest(db, 'host-a', { ...empty, turns }); assert.deepEqual(rolled(), direct(), label); };
   await step([turnRow(), turnRow({ turn: 'p2', project: null })], 'insert');
   await step([turnRow({ output: 500, ended_at: T0 + 120000 })], 'grow in place');
   await step([turnRow({ output: 500, ended_at: T0 + 120000 })], 're-send unchanged');
   await step([turnRow({ output: 500, ended_at: T0 + 120000, project: 'moved' })], 'move to another project');
   await step([turnRow({ turn: 'p2', project: null, started_at: T0 + 7200000, ended_at: T0 + 7300000 })], 'move to another hour');
+  await step([turnRow({ turn: 'p2', project: null, provider: 'deepseek', started_at: T0 + 7200000, ended_at: T0 + 7300000 })], 'move to another provider');
   db.sqlite.exec("DELETE FROM turns WHERE turn = 'p1'");
   assert.deepEqual(rolled(), direct(), 'delete');
   const writes = db.sqlite.prepare('SELECT changes() AS n');
-  await ingest(db, 'host-a', { ...empty, turns: [turnRow({ turn: 'p2', project: null, started_at: T0 + 7200000, ended_at: T0 + 7300000 })] });
+  await ingest(db, 'host-a', { ...empty, turns: [turnRow({ turn: 'p2', project: null, provider: 'deepseek', started_at: T0 + 7200000, ended_at: T0 + 7300000 })] });
   assert.equal(writes.get().n, 0, 'an unchanged turn is no write');
 });
 
@@ -545,28 +546,110 @@ test('hpc view: a bar per bucket of the range, each login\'s latest line; demo m
 });
 
 // 2026-11-21: the bars knew only claude and codex, so Antigravity tokens reached the totals and the
-// lists but never a bar, nor the scale. Every agent of vocab.mjs AGENTS gets its segment.
-test('usageView: every agent has its bar segment, agy included, and the scale counts it', async () => {
+// lists but never a bar, nor the scale. Every platform the range spent on gets its segment.
+test('usageView: every platform of the range has its bar segment, agents first, and the scale counts it', async () => {
   const { usageView } = await import('../dashboard/public/view.mjs');
-  const day = (platform, input) => ({ day: '2026-10-21', platform, input, cache_read: 0, cache_write: 0, output: 0, turns: 1 });
-  const v = usageView({ days: 1, daily: [day('claude', 10), day('codex', 10), day('agy', 20)] }, Date.parse('2026-10-21T12:00:00Z'));
-  const d = v.days.at(-1);
-  assert.deepEqual(d.segs.map((s) => [s.platform, s.tokens, s.pct]), [['claude', 10, 25], ['codex', 10, 25], ['agy', 20, 50], ['deepseek', 0, 0]]);
+  const day = (platform, input, d = '2026-10-21') => ({ day: d, platform, input, cache_read: 0, cache_write: 0, output: 0, turns: 1 });
+  const v = usageView({ days: 2, daily: [day('kimi', 5, '2026-10-20'), day('deepseek', 10), day('agy', 20), day('claude', 5), day('codex', 5)] },
+    Date.parse('2026-10-21T12:00:00Z'));
+  assert.deepEqual(v.days.at(-1).segs.map((s) => [s.platform, s.tokens, s.pct]),
+    [['claude', 5, 12.5], ['codex', 5, 12.5], ['agy', 20, 50], ['deepseek', 10, 25], ['kimi', 0, 0]]);
 });
 
-// 2026-11-21: DeepSeek served through Claude Code (ccds) or Codex (cods) hid inside those bars.
-test('platformOf: a turn spends its agent platform unless its model belongs to another provider', async () => {
-  const { platformOf, PLATFORMS } = await import('../dashboard/public/shared/vocab.mjs');
-  assert.deepEqual([platformOf('claude', 'claude-opus-5-5'), platformOf('claude', 'deepseek-v4-flash'), platformOf('codex', 'deepseek-v4-pro'), platformOf('agy', 'gemini-4-carbon-low'), platformOf('codex', 'gpt-6.1-sol')],
-    ['claude', 'deepseek', 'deepseek', 'agy', 'codex']);
-  assert.deepEqual(PLATFORMS, ['claude', 'codex', 'agy', 'deepseek']);
+// 2026-11-29: the platform came from a model-name prefix list (`deepseek-`), a second copy of what ai-lab's
+// catalogue says; now each turn carries the provider the scan resolved, and the platform derives from it.
+test('platformOf: the agent when the provider is its own vendor or unresolved, else the provider; named for the page', async () => {
+  const { platformOf, platformName } = await import('../dashboard/public/shared/vocab.mjs');
+  assert.deepEqual([platformOf('claude', 'anthropic'), platformOf('claude', 'deepseek'), platformOf('codex', 'openai'), platformOf('codex', 'deepseek'),
+    platformOf('agy', 'google'), platformOf('claude', 'unknown'), platformOf('codex', 'unknown'), platformOf('codex', null)],
+    ['claude', 'deepseek', 'codex', 'deepseek', 'agy', 'claude', 'codex', 'codex']);
+  // A row stored before turns carried a provider (or never backfilled) reads 'unknown': it falls back to the
+  // agent's own vendor, as the scan's resolver does; an id with no display name shows as itself.
+  assert.deepEqual(['claude', 'deepseek', 'acme', 'unknown'].map(platformName), ['Claude', 'DeepSeek', 'acme', 'unknown']);
+});
+
+test('providerOf: native, else the catalogue model (context suffix dropped), else the agent vendor, else unknown', async () => {
+  const { catalogueModels, providerOf, providerResolver } = await import('../shared/turn-provider.mjs');
+  const models = catalogueModels({ providers: { anthropic: { models: { opus: 'claude-opus-5-5' } },
+    deepseek: { models: { base: 'deepseek-v4-flash[1m]', fable: 'deepseek-v4-pro[1m]' } }, openai: { models: {} } } });
+  assert.deepEqual([
+    providerOf({ agent: 'codex', model: 'deepseek-v4-pro', native: 'kimi' }, models),
+    providerOf({ agent: 'claude', model: 'deepseek-v4-flash' }, models),
+    providerOf({ agent: 'codex', model: 'deepseek-v4-pro' }, models),
+    providerOf({ agent: 'claude', model: 'claude-opus-5-5' }, models),
+    providerOf({ agent: 'codex', model: 'gpt-6.2-sol' }, models),
+    providerOf({ agent: 'agy', model: 'gemini-4-carbon-low' }, models),
+    providerOf({ agent: 'other', model: 'x' }, models)], ['kimi', 'deepseek', 'deepseek', 'anthropic', 'openai', 'google', 'unknown']);
+  const refused = providerResolver(() => ({ error: 'provider cache /x is absent; rerun `node scripts/setup/setup.js`' }));
+  assert.equal(refused({ agent: 'claude', model: 'deepseek-v4-flash' }), 'anthropic', 'no catalogue: the agent vendor');
+  assert.match(refused.error, /rerun/, 'and the refusal names its remedy');
+});
+
+const catalogue = (providers) => () => ({ cache: { providers } });
+
+test('scanner: each turn carries its provider, a Codex rollout by its own model_provider', async () => {
+  const dir = tempDir('usage-provider-');
+  const root = path.join(dir, 'projects', 'p');
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(path.join(root, 'S1.jsonl'), jsonl([prompt('p1', 0), call('m1', 10), call('m2', 20, { model: 'deepseek-v4-flash' })]));
+  const croot = path.join(dir, 'codex');
+  fs.mkdirSync(croot, { recursive: true });
+  fs.writeFileSync(path.join(croot, 'rollout-1.jsonl'), jsonl([{ ...codexMeta, payload: { ...codexMeta.payload, model_provider: 'kimi' } },
+    { timestamp: iso(1), type: 'turn_context', payload: { turn_id: 't1', model: 'kimi-k3' } },
+    { timestamp: iso(2), type: 'event_msg', payload: { type: 'token_count', info: { last_token_usage: usage(10, 0, 5, 0), total_token_usage: { total_tokens: 15 } } } }]));
+  const { providerResolver } = await import('../shared/turn-provider.mjs');
+  const s = new UsageScanner({ cursorFile: path.join(dir, 'c.json'), project: () => 'proj', isLocalModel: () => false,
+    providers: providerResolver(catalogue({ deepseek: { models: { base: 'deepseek-v4-flash[1m]' } } })),
+    sources: () => [{ agent: 'claude', root: path.join(dir, 'projects'), depth: 3, seat: null, account: () => null },
+      { agent: 'codex', root: croot, depth: 1, seat: null, account: () => null }] });
+  const b = await s.collect();
+  assert.deepEqual(b.turns.map((t) => [t.agent, t.model, t.provider]).sort(),
+    [['claude', 'claude-opus-5-5', 'anthropic'], ['claude', 'deepseek-v4-flash', 'deepseek'], ['codex', 'kimi-k3', 'kimi']]);
+  assert.equal(b.catalogueError, null);
+  const parsed = parseUsageBatch({ schemaVersion: USAGE_SCHEMA_VERSION, turns: [b.turns[0], { ...b.turns[0], provider: undefined }] });
+  assert.deepEqual(parsed.turns.map((t) => t.provider), [b.turns[0].provider, 'unknown'], 'a turn without a provider is stored as unknown, by name');
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('store: the daily series splits by platform, so a DeepSeek turn under Claude Code is its own segment', async () => {
   const db = fakeD1();
   const at = Date.parse('2026-10-21T12:00:00Z');
   await ingest(db, 'host-a', { costs: [], quota: [], resources: [], turns: [turnRow({ started_at: at, ended_at: at + 60000 }),
-    turnRow({ turn: 'd', session: 'D1', model: 'deepseek-v4-flash', started_at: at, ended_at: at + 60000 })] });
+    turnRow({ turn: 'd', session: 'D1', model: 'deepseek-v4-flash', provider: 'deepseek', started_at: at, ended_at: at + 60000 })] });
   const r = await report(db, { days: 7, now: at + 3600000 });
   assert.deepEqual(r.daily.map((d) => [d.day, d.platform]), [['2026-10-21', 'claude'], ['2026-10-21', 'deepseek']]);
+});
+
+// Migration 0007 stores every earlier turn as 'unknown'; the backfill's UPDATEs (the same resolution) move
+// each row's usage_hours share to its provider through the triggers.
+test('provider backfill: one UPDATE per resolvable stored pair, and usage_hours follows it', async () => {
+  const { providerBackfillSql } = await import('../dashboard/deploy.mjs');
+  const { providerResolver } = await import('../shared/turn-provider.mjs');
+  const resolve = providerResolver(catalogue({ deepseek: { models: { base: 'deepseek-v4-flash[1m]' } } }));
+  const db = fakeD1();
+  await ingest(db, 'host-a', { costs: [], quota: [], resources: [], turns: [turnRow(),
+    turnRow({ turn: 'd', model: 'deepseek-v4-flash' }), turnRow({ turn: 'x', agent: 'agy', model: "o'dd" })] });
+  db.sqlite.exec("UPDATE turns SET provider = 'unknown'");
+  const pairs = db.sqlite.prepare("SELECT DISTINCT agent, model FROM turns WHERE provider = 'unknown' ORDER BY 1, 2").all();
+  const sql = providerBackfillSql(pairs, resolve);
+  assert.equal(sql.split('\n').length, 3);
+  db.sqlite.exec(sql);
+  assert.deepEqual(db.sqlite.prepare('SELECT model, provider, turns FROM usage_hours ORDER BY model').all().map((r) => ({ ...r })),
+    [{ model: 'claude-opus-5-5', provider: 'anthropic', turns: 1 }, { model: 'deepseek-v4-flash', provider: 'deepseek', turns: 1 }, { model: "o'dd", provider: 'google', turns: 1 }]);
+  assert.equal(providerBackfillSql([{ agent: 'other', model: 'm' }], resolve), '', 'an unresolvable pair stays unknown');
+});
+
+test('scanner: a session on a local-only provider model never leaves the machine, and is never resent', async () => {
+  const dir = tempDir('usage-local-');
+  const root = path.join(dir, 'projects', 'p');
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(path.join(root, 'S1.jsonl'), jsonl([prompt('p1', 0), call('m1', 10, { model: 'qwen3.8-27b' })]));
+  fs.writeFileSync(path.join(root, 'S2.jsonl'), jsonl([prompt('p2', 0, { sessionId: 'S2' }), call('m2', 10)].map((e) => ({ ...e, sessionId: 'S2' }))));
+  const s = new UsageScanner({ cursorFile: path.join(dir, 'c.json'), project: () => 'secret-proj', isLocalModel: (m) => m === 'qwen3.8-27b',
+    sources: () => [{ agent: 'claude', root: path.join(dir, 'projects'), depth: 3, seat: null, account: () => null }] });
+  const b = await s.collect();
+  assert.deepEqual(b.turns.map((t) => t.session), ['S2']);
+  b.commit();
+  assert.equal((await s.collect()).turns.length, 0, 'the local session is marked read, not pending');
+  fs.rmSync(dir, { recursive: true, force: true });
 });

@@ -77,6 +77,15 @@ function toolLabel(toolCall) {
   return oneLine(a.CommandLine ?? a.Role ?? a.toolSummary ?? toolCall?.name ?? '');
 }
 
+/**
+ * Waking an idle agy session with its forge events (dev-lab D319 #3): UNSUPPORTED. agy has no channel, no goal
+ * that re-invokes a session when a background command exits, and no out-of-turn resume of a conversation: its one
+ * continuation is the Stop hook's `{decision: "continue"}`, which fires only as a turn ENDS. Forge events reach an
+ * agy session at its next turn (dev-lab's prompt hook) or through `inject`'s queue, never while it is idle.
+ */
+export const FORGE_WAKE = Object.freeze({ supported: false,
+  cause: 'agy offers no surface that starts a turn in an idle session (no channel, no goal re-invocation, no out-of-turn resume); its Stop-hook continuation fires only as a turn ends' });
+
 export class AgyAdapter extends EventEmitter {
   constructor({ now = Date.now, queueDir = null, cwdFile = null, waitMs = WAIT_MS, idleDownMs = IDLE_DOWN_MS, runningDownMs = RUNNING_DOWN_MS } = {}) {
     super();

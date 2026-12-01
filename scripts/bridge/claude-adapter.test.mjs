@@ -151,15 +151,9 @@ test('after /clear or /resume the id is new: the claude process the hook names r
     const stray = await r.hook({ sessionId: 'nested', claudePid: 78, kind: 'prompt', text: 'nested' });
     assert.deepEqual(stray.result, { ok: true, routed: false }, 'PLANTED CONTROL: an unknown process routes nothing');
     assert.deepEqual(r.events.filter(([k]) => k === 'prompt').map(([, e]) => [e.id, e.text]), [['boot', 'after clear']]);
-    // Learned: later calls route by the id alone (a question too).
+    // Learned: later calls route by the id alone.
     await r.hook({ sessionId: 'cleared', kind: 'activity', state: 'waiting-approval' });
     assert.equal(r.a.statusSnapshot('boot').state, 'waiting-approval');
-    const asked = [];
-    r.a.on('question', (e) => asked.push(e.id));
-    const q = await r.open();
-    await r.rpc(q, 'question', { sessionId: 'cleared', questions: [{ question: 'Q?', options: [{ label: 'A' }] }] });
-    assert.deepEqual(asked, ['boot'], 'a question routes by the learned id');
-    q.destroy();
     // The conversation later resumed in another process belongs to that process alone.
     const other = await r.open();
     await r.rpc(other, 'register', { sessionId: 'cleared', cwd: '/repo', claudePid: 79 });
@@ -378,21 +372,17 @@ test('a final carries all text blocks of the turn; blocks already sent are not r
   } finally { await r.a.close(); }
 });
 
-test('notices are mirrored; a local answer only for a question posted without controls', async () => {
+test('notices are mirrored, once: a channel permission request already posted it', async () => {
   const r = await rig();
   try {
     const ch = await r.open();
     await r.rpc(ch, 'register', { sessionId: 's', cwd: '/repo' });
     const ids = 's';
     await r.hook({ sessionId: ids, kind: 'activity', state: 'waiting-approval', text: 'Claude needs your permission to use Bash' });
-    await r.hook({ sessionId: ids, kind: 'answer', text: 'Q? -> A' });
-    { const q = await r.open(); await r.rpc(q, 'question', { sessionId: ids, questions: [{ question: 'Q?', options: [{ label: 'A' }] }] }); q.destroy(); }
-    await r.hook({ sessionId: ids, kind: 'answer', text: 'Q? -> A' });
-    await r.hook({ sessionId: ids, kind: 'answer', text: 'Q? -> A' });
     await r.rpc(ch, 'permission_request', { request_id: 'p', tool_name: 'Bash' });
     await r.hook({ sessionId: ids, kind: 'activity', state: 'waiting-approval', text: 'Claude needs your permission to use Bash' });
     assert.deepEqual(r.events.filter(([k]) => k === 'notice').map(([, e]) => [e.text, e.alert ?? false]),
-      [['Claude needs your permission to use Bash', true], ['answered locally: Q? -> A', false]]);
+      [['Claude needs your permission to use Bash', true]]);
   } finally { await r.a.close(); }
 });
 
@@ -443,85 +433,6 @@ test('hook activity drives the state machine; only the channel closing takes the
     await new Promise((res) => setTimeout(res, 30));
     assert.equal(state(), 'disconnected');
     assert.deepEqual(r.events.filter(([k]) => k === 'down').map(([, e]) => e.id), ['s']);
-  } finally { await r.a.close(); }
-});
-
-const ASK = [{ question: 'Which color?', header: 'Color', multiSelect: false, options: [{ label: 'Red', description: 'warm' }, { label: 'Blue', description: 'cool' }] }];
-const ask = async (r, params) => { const s = await r.open(); const res = r.rpc(s, 'question', params); return { s, res }; };
-
-// A question never holds its hook (every hook < 5 s, user ruling D24): in a Telegram-started
-// turn it is posted there at once and the hook denies the terminal dialog; the tapped answer
-// reaches the session as its next message.
-test('a question in a Telegram-started turn is posted there at once; its answer arrives as the next message', async () => {
-  const r = await rig();
-  const questions = [], inbound = [];
-  r.a.on('question', (e) => questions.push(e));
-  try {
-    const ch = await r.open();
-    ch.on('data', lineSplitter((l) => { const m = JSON.parse(l); if (m.method === 'inbound') inbound.push(m.params); }));
-    await r.rpc(ch, 'register', { sessionId: 's' });
-    await r.a.inject('s', 'from phone', 'u');
-    await r.hook({ sessionId: 's', kind: 'prompt', text: '<channel source="session-bridge" user="u">from phone</channel>' });
-    const t0 = Date.now();
-    const { s, res } = await ask(r, { sessionId: 's', questions: ASK, wait: true });
-    assert.deepEqual((await res).result, { posted: true }, 'answered at once, never held open');
-    assert.ok(Date.now() - t0 < 1000);
-    s.destroy();
-    assert.equal(questions.length, 1);
-    assert.deepEqual(questions[0].questions, [{ id: '0', header: 'Color', question: 'Which color?', isOther: true, isSecret: false, multiSelect: false,
-      options: [{ label: 'Red', description: 'warm' }, { label: 'Blue', description: 'cool' }] }]);
-    assert.equal(questions[0].answerable, true);
-    await new Promise((res2) => setTimeout(res2, 30));
-    assert.equal(r.a.answerQuestion(questions[0].ref, { 0: ['Blue'] }, 's'), true, 'the hook closing its socket does not withdraw a posted question');
-    assert.equal(r.a.answerQuestion(questions[0].ref, { 0: ['Blue'] }, 'other'), false, 'wrong session');
-    assert.equal(r.a.answerQuestion(questions[0].ref, { 0: ['Red'] }, 's'), false, 'answered once');
-    await until(() => inbound.some((m) => /Which color\? -> Blue/.test(m.text)));
-    assert.equal(r.a.statusSnapshot('s').state, 'running', 'the answer starts the next turn');
-  } finally { await r.a.close(); }
-});
-
-test('a question in a locally typed turn is information only and never waits', async () => {
-  const r = await rig();
-  const questions = [];
-  r.a.on('question', (e) => questions.push(e));
-  try {
-    const ch = await r.open();
-    await r.rpc(ch, 'register', { sessionId: 's' });
-    await r.a.inject('s', 'from phone', 'u');
-    await r.hook({ sessionId: 's', kind: 'prompt', text: 'typed here' });
-    const { s, res } = await ask(r, { sessionId: 's', questions: ASK, wait: true });
-    assert.deepEqual((await res).result, { answers: null });
-    assert.equal(questions[0].answerable, false);
-    assert.equal(r.a.answerQuestion(questions[0].ref, { 0: ['Red'] }, 's'), false);
-    s.destroy();
-    const unrouted = await ask(r, { sessionId: 'ghost', questions: ASK, wait: true });
-    assert.deepEqual((await unrouted.res).result, { answers: null });
-    unrouted.s.destroy();
-  } finally { await r.a.close(); }
-});
-
-test('a posted question that cannot be shown on Telegram tells the session to ask it in the terminal; its end withdraws it', async () => {
-  const r = await rig();
-  const questions = [], resolved = [], inbound = [];
-  r.a.on('question', (e) => questions.push(e));
-  r.a.on('question-resolved', (e) => resolved.push(e));
-  try {
-    const ch = await r.open();
-    ch.on('data', lineSplitter((l) => { const m = JSON.parse(l); if (m.method === 'inbound') inbound.push(m.params); }));
-    await r.rpc(ch, 'register', { sessionId: 's' });
-    await r.a.inject('s', 'from phone', 'u');
-    const first = await ask(r, { sessionId: 's', questions: ASK, wait: true });
-    assert.deepEqual((await first.res).result, { posted: true });
-    first.s.destroy();
-    assert.equal(r.a.releaseQuestion(questions[0].ref, 's'), true);
-    await until(() => inbound.some((m) => /could not be shown on Telegram/.test(m.text)));
-    assert.equal(r.a.answerQuestion(questions[0].ref, { 0: ['Red'] }, 's'), false, 'released: no longer answerable');
-    const second = await ask(r, { sessionId: 's', questions: ASK, wait: true });
-    await second.res;
-    second.s.destroy();
-    ch.destroy();
-    await until(() => resolved.some((e) => e.ref === questions[1].ref));
-    assert.equal(r.a.answerQuestion(questions[1].ref, { 0: ['Red'] }, 's'), false, 'the session ended: its question is withdrawn');
   } finally { await r.a.close(); }
 });
 
@@ -589,6 +500,27 @@ test('handoff: a fork shares history but writes no continued-in, so it keeps its
   assert.deepEqual(moves, []);
   orig.destroy(); fork.destroy();
 }));
+
+test('a user /fork is its own session with its own Topic; a subagent hook stay in their session and open none', async () => {
+  const r = await rig();
+  try {
+    const parent = await r.open();
+    await r.rpc(parent, 'register', { sessionId: 'p', cwd: '/repo', claudePid: 70 });
+    // A subagent (the Agent tool, a `fork` agent too) runs inside its session's claude process:
+    // no channel of its own, its hooks name that process.
+    assert.deepEqual((await r.hook({ sessionId: 'p', claudePid: 70, kind: 'activity', state: 'running',
+      task: { op: 'start', id: 'agent-1', kind: 'agent', label: 'fork: side work' } })).result, { ok: true, routed: true });
+    assert.deepEqual(r.events.filter(([k]) => k === 'up').map(([, e]) => e.id), ['p'], 'a subagent opens no Topic');
+    // A user /fork is a new claude process: its channel registers under the fork's own id.
+    const fork = await r.open();
+    await r.rpc(fork, 'register', { sessionId: 'f', cwd: '/repo', claudePid: 71, inbound: false });
+    await r.hook({ sessionId: 'f', claudePid: 71, kind: 'prompt', text: 'fork work' });
+    assert.deepEqual(r.events.filter(([k]) => k === 'up').map(([, e]) => e.id), ['p', 'f'], 'the fork is up as its own session');
+    assert.deepEqual(r.events.filter(([k]) => k === 'prompt').map(([, e]) => [e.id, e.text]), [['f', 'fork work']]);
+    parent.destroy(); fork.destroy();
+    await new Promise((res) => setTimeout(res, 50));
+  } finally { await r.a.close(); }
+});
 
 test('handoff: the relaunch registering moves the session; the stale channel gets no inbound and cannot re-register', () => handoff(async ({ r, moves, transcript, continued, inbox }) => {
   const ty = transcript('y');
@@ -711,5 +643,18 @@ test('waiting: what a waiting session waits for is in its snapshot, and gone onc
     await r.hook({ sessionId: 's', kind: 'activity', state: 'waiting-approval', text: 'Claude needs your permission to use Bash' });
     assert.equal(r.a.statusSnapshot('s').waiting, 'Bash: Run the tests', 'the channel request says more than the notification');
     ch.destroy();
+  } finally { await r.a.close(); }
+});
+
+test('AskUserQuestion has no path here (user ruling 2026-11-29): a question call and an answer mirror are refused', async () => {
+  const r = await rig();
+  try {
+    const ch = await r.open();
+    await r.rpc(ch, 'register', { sessionId: 's' });
+    const q = await r.open();
+    assert.ok((await r.rpc(q, 'question', { token: r.a.token, sessionId: 's', questions: [{ question: 'Q?' }] })).error, 'no question method');
+    q.destroy();
+    assert.ok((await r.hook({ sessionId: 's', kind: 'answer', text: 'Q? -> A' })).error, 'no answer kind');
+    assert.equal(typeof r.a.answerQuestion, 'undefined');
   } finally { await r.a.close(); }
 });

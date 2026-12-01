@@ -15,7 +15,6 @@ project_doc_fallback_filenames = [
     "README.md",
 ]
 
-model = "gpt-6.1-sol"
 model_reasoning_effort = "low"
 model_instructions_file = "~/.codex/system-prompt/codex-base.md"
 
@@ -51,7 +50,7 @@ source_type = "git"
 source = "https://github.com/DawnEver/cc-market.git"
 
 [features]
-remote_control = true
+remote_control = false
 prevent_idle_sleep = true
 terminal_resize_reflow = true
 memories = false

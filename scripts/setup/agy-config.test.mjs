@@ -6,7 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   installAgyConfig, inspectAgyConfig, managedAgyHook, hookDefinitionId, hookScriptRef, smokeRunCommand,
-  installAgyStatusLine, installAgyPermissions, projectAgyPermissions, AGY_DIR, AGY_SETTINGS, HOOK_NAME,
+  installAgyStatusLine, installAgyPermissions, projectAgyPermissions, agyPermissionsDrift, AGY_DIR, AGY_SETTINGS, HOOK_NAME,
+  installAgyTrustedWorkspaces, untrustedWorkspaces,
 } from './agy-config.mjs';
 import { tempDir } from '../shared/temp-dir.mjs';
 
@@ -177,7 +178,9 @@ test('permissions: projects Claude shell allow/deny into agy command rules, keep
 
   assert.deepEqual(projectAgyPermissions({ allow: ['Bash'], deny: ['Bash(git push --force*)'] }),
     { allow: ['command(regex:.*)'], deny: ['command(regex:^git push --force.*$)'] });
+  assert.ok(agyPermissionsDrift({ settingsFile, claudeSettingsFile }).length > 0);
   assert.equal(installAgyPermissions(opts).status, 'written');
+  assert.deepEqual(agyPermissionsDrift({ settingsFile, claudeSettingsFile }), []);
   let s = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
   assert.equal(s.theme, 'dark');
   assert.deepEqual(s.permissions.ask, ['command(rm)']);
@@ -191,4 +194,24 @@ test('permissions: projects Claude shell allow/deny into agy command rules, keep
   s = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
   assert.deepEqual(s.permissions.allow, ['command(npm test)', 'command(regex:^\\.venv/Scripts/python\\.exe -m dev_lab\\.dev\\.verify .*$)']);
   assert.deepEqual(s.permissions.deny, []);
+});
+
+test('trustedWorkspaces gains every declared checkout; user entries and order stay', t => {
+  const f = fixture(t);
+  const settingsFile = path.join(f.home, '.gemini', 'antigravity-cli', 'settings.json');
+  const lab = path.join(f.root, 'lab');
+  fs.mkdirSync(lab);
+  fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
+  fs.writeFileSync(settingsFile, JSON.stringify({ statusLine: { command: 'mine' }, trustedWorkspaces: ['C:/user/own', f.repoRoot] }));
+  const repos = { repo: f.repoRoot, lab, gone: path.join(f.root, 'not-here') };
+  assert.deepEqual(untrustedWorkspaces({ settingsFile, repos }), [path.resolve(lab)], 'drift: the declared lab is missing; an absent checkout is never trusted');
+  assert.deepEqual(installAgyTrustedWorkspaces({ settingsFile, repos }), { status: 'written', added: [path.resolve(lab)] });
+  const after = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
+  assert.deepEqual(after.trustedWorkspaces, ['C:/user/own', f.repoRoot, path.resolve(lab)]);
+  assert.deepEqual(after.statusLine, { command: 'mine' });
+  assert.equal(installAgyTrustedWorkspaces({ settingsFile, repos }).status, 'unchanged');
+  assert.deepEqual(untrustedWorkspaces({ settingsFile, repos }), []);
+  fs.writeFileSync(settingsFile, JSON.stringify({ trustedWorkspaces: 'x' }));
+  assert.throws(() => installAgyTrustedWorkspaces({ settingsFile, repos }), /must be an array/);
+  assert.throws(() => installAgyTrustedWorkspaces({ settingsFile: AGY_SETTINGS, repos }), /refusing to write the live/);
 });

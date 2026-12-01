@@ -1,0 +1,38 @@
+// scripts/shared/harness-env.mjs -- the environment a harness is started with carries only ITS OWN identity.
+//
+// Measured 2026-11-29/30 (Codex shells on a workstation): a shell whose parent was codex.exe held CLAUDE_CODE_SESSION_ID
+// next to CODEX_THREAD_ID, persisted in no user/machine scope and no profile, so dev_lab.dev.native_session refused
+// every commit as ambiguous. A Codex process (the app-server daemon above all, which outlives whoever started it)
+// inherits the env of what spawned it: the session bridge, itself started from a Claude session. So every spawn of a
+// harness drops every OTHER harness's identity names and sets HARNESS_AGENT to its own. The names are dev-lab's ONE
+// table (dev_lab/dev/native_session.json), read under this checkout's own interpreter, never restated here.
+
+import { spawnSync } from 'child_process';
+import { ownPython } from './own-python.mjs';
+
+const ENV_DOOR = "build this checkout's environment with `node scripts/setup/setup.js`";
+const READ = "import importlib.resources as r; print(r.files('dev_lab.dev').joinpath('native_session.json').read_text(encoding='utf-8'))";
+let cached = null;
+
+/** `{agent: [primary, ...auxiliary]}` from dev-lab's native_session.json. Throws naming the door. */
+export function identityNames({ python = ownPython(), run = spawnSync } = {}) {
+  const injected = run !== spawnSync;
+  if (cached && !injected) return cached;
+  const r = run(python, ['-c', READ], { encoding: 'utf8', windowsHide: true });
+  if (r.error || r.status !== 0) {
+    const why = r.error ? (r.error.code || r.error.message) : ((r.stderr || '').trim().split('\n').slice(-1)[0] || 'no stderr');
+    throw new Error(`cannot read dev_lab.dev.native_session's table under ${python} (${why}): ${ENV_DOOR}`);
+  }
+  const names = Object.fromEntries(JSON.parse(r.stdout).harnesses.map(h => [h.agent, [h.primary, ...h.auxiliary]]));
+  if (!injected) cached = names;
+  return names;
+}
+
+/** A copy of *env* for starting *agent*: every other harness's identity names dropped, HARNESS_AGENT=*agent*. */
+export function ownIdentityEnv(agent, env = process.env, names = identityNames()) {
+  if (!names[agent]) throw new Error(`${agent} is not a harness of dev_lab/dev/native_session.json (${Object.keys(names).join(', ')})`);
+  const out = { ...env };
+  for (const [other, keys] of Object.entries(names)) if (other !== agent) for (const k of keys) delete out[k];
+  out.HARNESS_AGENT = agent;
+  return out;
+}

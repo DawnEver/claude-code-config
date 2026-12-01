@@ -276,3 +276,50 @@ export function installAgyPermissions({ settingsFile = AGY_SETTINGS, claudeSetti
   writeFileAtomic(settingsFile, next);
   return { status: 'written', rules };
 }
+
+/** Whether agy's `settings.json` `permissions` carries every projected rule from Claude's user layer. */
+export function agyPermissionsDrift({ settingsFile = AGY_SETTINGS, claudeSettingsFile = CLAUDE_USER_SETTINGS } = {}) {
+  const claude = readJson(claudeSettingsFile)?.permissions ?? {};
+  const rules = projectAgyPermissions(claude);
+  const current = readJson(settingsFile)?.permissions ?? {};
+  const missing = [];
+  for (const key of ['allow', 'deny']) {
+    const have = new Set(Array.isArray(current[key]) ? current[key] : []);
+    for (const r of rules[key]) if (!have.has(r)) missing.push(`${key}: ${r}`);
+  }
+  return missing;
+}
+
+const samePath = (a, b) => {
+  const norm = p => slash(path.resolve(p)).replace(/\/+$/, '');
+  return process.platform === 'win32' ? norm(a).toLowerCase() === norm(b).toLowerCase() : norm(a) === norm(b);
+};
+
+/** The machine's declared checkouts (machine file [repos]) that exist here, as agy writes them (native). */
+export const declaredWorkspaces = (repos = {}) =>
+  Object.values(repos ?? {}).filter(p => typeof p === 'string' && p && fs.existsSync(p)).map(p => path.resolve(p));
+
+/** Declared checkouts absent from agy's `trustedWorkspaces`: what doctor reports and setup adds. */
+export function untrustedWorkspaces({ settingsFile = AGY_SETTINGS, repos } = {}) {
+  const trusted = readJson(settingsFile)?.trustedWorkspaces;
+  const have = Array.isArray(trusted) ? trusted.filter(t => typeof t === 'string') : [];
+  return declaredWorkspaces(repos).filter(w => !have.some(t => samePath(t, w)));
+}
+
+/**
+ * Add every declared checkout to agy's `trustedWorkspaces` (so agy loads its workspace customizations
+ * without a trust dialog). Additive: entries the user or agy trusted stay, in order.
+ * Returns { status: 'written'|'unchanged', added }.
+ */
+export function installAgyTrustedWorkspaces({ settingsFile = AGY_SETTINGS, repos } = {}) {
+  if (process.env.NODE_TEST_CONTEXT && path.resolve(settingsFile) === path.resolve(AGY_SETTINGS))
+    throw new Error('refusing to write the live agy settings.json from a test: give the test a temp HOME');
+  const { value } = readObject(settingsFile);
+  if (value.trustedWorkspaces !== undefined && !Array.isArray(value.trustedWorkspaces))
+    throw new Error('settings.json trustedWorkspaces must be an array');
+  const added = untrustedWorkspaces({ settingsFile, repos });
+  if (!added.length) return { status: 'unchanged', added };
+  fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
+  writeFileAtomic(settingsFile, JSON.stringify({ ...value, trustedWorkspaces: [...(value.trustedWorkspaces ?? []), ...added] }, null, 2) + '\n');
+  return { status: 'written', added };
+}

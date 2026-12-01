@@ -9,8 +9,7 @@
 
 import { spawn } from 'child_process';
 import { homedir } from 'os';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
+import { join } from 'path';
 import { syncBeforeLaunch } from './startup-sync.mjs';
 
 // Synchronize before importing repo-owned implementation modules: git may
@@ -21,7 +20,7 @@ const sync = syncBeforeLaunch({ stampFile: join(homedir(), '.claude', '.harness-
 if (sync.notice) console.error(sync.notice);
 process.env.CC_CONFIG_STARTUP_SYNCED = '1';
 const [{ buildClaudeInvocation }, { prepareSpawn }, { applyGlobalDefaults }, { accountFile, configDir },
-  { channelServerPath, ensureChannelServer }, { readBridgeConfig }, { ENV_SETTINGS_PATH }, { sessionSpawn }] = await Promise.all([
+  { channelServerPath, ensureChannelServer }, { readBridgeConfig }, { ENV_SETTINGS_PATH }, { sessionSpawn }, { RUNTIME_CHECKOUT_DIR }, { serveLocal, takeLocalModel, localInvocation, localNotice }] = await Promise.all([
   import('./cc-launcher.mjs'),
   import('./win-spawn.mjs'),
   import('../shared/claude-defaults.mjs'),
@@ -30,9 +29,9 @@ const [{ buildClaudeInvocation }, { prepareSpawn }, { applyGlobalDefaults }, { a
   import('../bridge/context.mjs'),
   import('../shared/config.mjs'),
   import('../shared/session-launcher.mjs'),
+  import('../bridge/runtime-paths.mjs'),
+  import('../shared/local-serve.mjs'),
 ]);
-
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 // Read the shared registry through the link setup already materialized, not a repo-relative
 // path: claude_env_settings.json lives in the sync payload, which may sit outside the repo.
@@ -49,14 +48,20 @@ const provider = argv[0] && !argv[0].startsWith('-') ? argv.shift() : '';
 // has neither flag.
 const seatAt = argv.findIndex((a) => a === '--seat' || a === '-s');
 const seat = seatAt === -1 ? null : argv.splice(seatAt, 2)[1] ?? '';
+// `-l <model>` / `--local-model <model>`: a local provider's model (local-serve.mjs); a bare `-l` lists them.
+const localFlag = takeLocalModel(argv);
 const extraArgs = argv;
 
-const { env, args, error, seat: resolvedSeat, seatMatch, notice } = buildClaudeInvocation({
+const local = localInvocation(localFlag, (model) => buildClaudeInvocation({
   provider: provider || null,
   extraArgs,
   envSettingsPath,
   seat,
-});
+  model,
+}));
+if (local.listing !== undefined) { process.stdout.write(local.listing); process.exit(0); }
+if (local.error) { console.error(`[cc] ${local.error}`); process.exit(1); }
+const { env, args, error, seat: resolvedSeat, seatMatch, notice, serve } = local.invocation;
 
 if (error) {
   console.error(error);
@@ -69,14 +74,33 @@ console.log(provider ? `[cc] Using provider: ${provider}` : `[cc] Using Claude (
 
 if (notice) console.log(notice);
 
+// A local provider's server is started on demand by ai-lab (its serve.toml); its refusal names the remedy.
+if (serve) {
+  for (const line of localNotice(local, 'ccla')) console.log(`[cc] ${line}`);
+  const served = await serveLocal(serve, { model: local.model });
+  if (served.error) { console.error(`[cc] ${served.error}`); process.exit(1); }
+}
+
 // Best-effort: a UI preference must never block a launch.
 try { applyGlobalDefaults(accountFile(configDir(env))); } catch { /* ignore */ }
 // The bridge channel's MCP registration can vanish with a recreated `.claude.json`, and the
 // session would then run unbridged without a word. Best-effort, like the line above.
+// The server lives in the runtime worktree, which only setup used to place: a host that had not
+// re-run setup registered a file that did not exist, and every session after it (a /fork too)
+// started no channel and never had a Topic (2026-12-01). So a launch places a missing worktree.
 try {
   const bridge = readBridgeConfig();
-  if ((bridge.botToken || bridge.dashboard) && ensureChannelServer(accountFile(configDir(env)), channelServerPath(REPO_ROOT))) {
-    console.log('[cc] Registered the session-bridge channel server for this config dir');
+  if (bridge.botToken || bridge.dashboard) {
+    const { existsSync } = await import('fs');
+    const server = channelServerPath(RUNTIME_CHECKOUT_DIR);
+    if (!existsSync(server)) {
+      const { placeRuntime } = await import('../bridge/runtime-checkout.mjs');
+      const { fileURLToPath } = await import('url');
+      if (!placeRuntime({ checkout: fileURLToPath(new URL('../..', import.meta.url)), runtime: RUNTIME_CHECKOUT_DIR })) {
+        console.error(`[cc] Could not place the bridge runtime worktree at ${RUNTIME_CHECKOUT_DIR}; this session has no Telegram Topic. Run: node ~/.claude/scripts/setup/setup.js`);
+      }
+    }
+    if (ensureChannelServer(accountFile(configDir(env)), server)) console.log('[cc] Registered the session-bridge channel server for this config dir');
   }
 } catch { /* ignore */ }
 
@@ -91,4 +115,8 @@ if (session.notice) console.error(`[cc] ${session.notice}`);
 // or a cmd metacharacter is mangled. `prepareSpawn` quotes for us.
 const launch = prepareSpawn(session.command, session.args, { env });
 const child = spawn(launch.command, launch.args, { ...launch.options, env, stdio: 'inherit' });
-child.on('exit', code => process.exit(code ?? 0));
+child.on('exit', async (code) => {
+  // A local provider's server stops with its last session (ai_lab.serve release).
+  if (serve) (await import('../shared/local-serve.mjs')).releaseLocal(serve);
+  process.exit(code ?? 0);
+});

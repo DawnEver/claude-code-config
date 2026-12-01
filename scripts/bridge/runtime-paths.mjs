@@ -7,7 +7,9 @@ import path from 'path';
 
 /** Machine-local runtime dir: daemon port + IPC token + Telegram caches. Never synced. */
 export const BRIDGE_RUNTIME_DIR = path.join(os.homedir(), '.claude', 'bridge');
-export const RUNTIME_FILE = path.join(BRIDGE_RUNTIME_DIR, 'runtime.json');
+/** The detached git worktree the daemon and channel server run from (runtime-checkout.mjs). */
+export const RUNTIME_CHECKOUT_DIR = path.join(BRIDGE_RUNTIME_DIR, 'runtime');
+export const RUNTIME_FILE =path.join(BRIDGE_RUNTIME_DIR, 'runtime.json');
 
 /**
  * The mirror spool's files, by name inside a runtime dir (bridge-hook.js writes and delivers them,

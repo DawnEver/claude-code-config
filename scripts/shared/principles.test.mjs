@@ -31,13 +31,13 @@ test('a text without the block is refused by name', () => {
 
 test('a missing interpreter FAILS naming the environment door, never skips', () => {
   assert.throws(() => familyBullets({ python: join(tempDir('principles-'), 'no-python.exe') }),
-    (err) => /no interpreter at .*no-python\.exe/.test(err.message) && err.message.includes('uv sync --all-groups'));
+    (err) => /no interpreter at .*no-python\.exe/.test(err.message) && err.message.includes('node scripts/setup/setup.js'));
 });
 
 test('an interpreter that cannot render the principles FAILS naming dev-lab and its door', () => {
   const run = () => ({ status: 1, stdout: '', stderr: "ModuleNotFoundError: No module named 'dev_lab'\n" });
   assert.throws(() => familyBullets({ python: 'py', run }),
-    (err) => err.message.includes("No module named 'dev_lab'") && err.message.includes('uv sync --all-groups'));
+    (err) => err.message.includes("No module named 'dev_lab'") && err.message.includes('node scripts/setup/setup.js'));
 });
 
 test('the bullets end in exactly one newline, whatever the console wrote', () => {

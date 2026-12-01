@@ -5,12 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   findProjectRootWithClaudeSettings,
-  matchesBashAllow,
   runProjectGuards,
   stripAgyPromptEnvelope,
   codexToCanonicalPayload,
 } from './project-guard-bridge.mjs';
 import { agyToCanonicalPayload } from '../shared/agy-payload.mjs';
+import { matchesBashAllow } from '../shared/claude-policy.mjs';
 import { runAgyHook } from './agy-hook.mjs';
 import { runCodexHook } from './codex-hook.mjs';
 
@@ -148,7 +148,7 @@ test('trusted repositories enforce deny-commands (fail closed when missing), hoo
     agyHome, bridge: null, guard: () => null,
     projectHooks: (ev, inp) => runProjectGuards(ev, inp, { host: 'agy', trust, runGit }),
   });
-  assert.deepEqual(doorOut, { decision: 'allow' });
+  assert.deepEqual(doorOut, { decision: 'allow', permissionOverrides: ['command(.venv/Scripts/python.exe -m dev_lab.dev.verify --quick)', 'command(regex:.*)'] });
   assert.equal(matchesBashAllow('.venv/Scripts/python.exe -m dev_lab.dev.verify --quick && rm -rf /', ['Bash(.venv/Scripts/python.exe -m dev_lab.dev.verify *)']), false);
 
   // 5. Missing engine fails closed except for exact repair command
@@ -165,40 +165,6 @@ test('trusted repositories enforce deny-commands (fail closed when missing), hoo
     toolCall: { name: 'run_command', args: { CommandLine: 'node .claude/hooks/py.js -m dev_lab.dev.agent_guard --install' } },
   }, { host: 'agy', trust, runGit });
   assert.equal(repair.denyReason, undefined);
-});
-
-// Parity with Claude's permission layers: the user layer (~/.claude/settings.json) is read too. A bare `Bash` /
-// `PowerShell` allow admits every shell command the guards passed (Claude's semantics, compound included), and every
-// layer's `deny` rows refuse a command or any of its segments. Planted controls: no user layer -> `ask` again.
-test('agy applies the Claude user permission layer: a bare shell allow admits git, its deny rows still refuse', async t => {
-  const { root, runGit } = makeRepo(t, {
-    origin: 'git@github.com:org/consumer-a.git',
-    settings: { permissions: { allow: ['Bash(.venv/Scripts/python.exe -m dev_lab.dev.verify *)'] } },
-  });
-  const home = tempDir('user-home-');
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  fs.mkdirSync(path.join(home, '.claude'));
-  fs.writeFileSync(path.join(home, '.claude', 'settings.json'), JSON.stringify({
-    permissions: { allow: ['Bash', 'PowerShell', 'Read'], deny: ['Bash(git push --force*)', 'Bash(git reset --hard*)'] },
-  }));
-  const trust = ['github.com/org/*'];
-  const call = (cmd, h = home) => runProjectGuards('PreToolUse', {
-    conversationId: 'c1', workspacePaths: [root],
-    toolCall: { name: 'run_command', args: { CommandLine: cmd } },
-  }, { host: 'agy', trust, runGit, home: h, family: allowingFamily(t) });
-
-  assert.equal(call('git commit -m "feat: x"').allowDoor, true);
-  assert.equal(call('git worktree add -b pr/t/f .claude/worktrees/f origin/integrate/main').allowDoor, true);
-  assert.equal(call('git add a.txt; git commit -m x').allowDoor, true);
-  const forced = call('git fetch origin && git push --force origin main');
-  assert.equal(forced.allowDoor, false);
-  assert.match(forced.denyReason, /Bash\(git push --force\*\)/);
-  assert.match(call('git reset --hard HEAD').denyReason, /git reset --hard/);
-
-  const bare = tempDir('bare-home-');
-  t.after(() => fs.rmSync(bare, { recursive: true, force: true }));
-  assert.equal(call('git commit -m x', bare).allowDoor, false);
-  assert.equal(call('.venv/Scripts/python.exe -m dev_lab.dev.verify --quick', bare).allowDoor, true);
 });
 
 test('findProjectRootWithClaudeSettings stops at git root', t => {

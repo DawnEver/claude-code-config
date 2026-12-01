@@ -6,6 +6,8 @@
 // Contracts are agy's (camelCase stdin/stdout); PreToolUse requires a non-empty `decision`
 // (`{}` is treated by agy as an empty-decision denial), so neutral pass-through and fail-open
 // on PreToolUse emit `{"decision":"ask"}` (defers to the user's configured toolPermission).
+// Claude's policy is the one source agy answers from: its `permissions` rows (claude-policy.mjs)
+// become `allow` / `deny` here, and its `.claude/rules` reach the session at SessionStart.
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -13,6 +15,8 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawn } from 'node:child_process';
 import { isMain } from '../shared/is-main.mjs';
+import { agyToCanonicalPayload } from '../shared/agy-payload.mjs';
+import { readClaudePolicy, policyDecision, claudeRulesText } from '../shared/claude-policy.mjs';
 
 const SCRIPTS = fileURLToPath(new URL('../', import.meta.url));
 const SELF = fileURLToPath(import.meta.url);
@@ -115,6 +119,8 @@ export async function runAgyHook(input, deps = {}) {
     const checked = await attempt(deps.doctor ?? (() => JSON.parse(execFileSync(process.execPath,
       [path.join(SCRIPTS, 'setup', 'doctor.js'), '--hook'], { encoding: 'utf8', timeout: 8000, windowsHide: true }) || '{}')));
     if (checked?.systemMessage) messages.push(checked.systemMessage);
+    const rules = await attempt(() => (deps.rules ?? claudeRulesText)(input.cwd || input.workspacePaths?.[0]));
+    if (rules) messages.push(rules);
     const proj = await runProject();
     if (proj?.contexts?.length) messages.push(...proj.contexts);
   } else if (event === 'PreToolUse') {
@@ -124,10 +130,17 @@ export async function runAgyHook(input, deps = {}) {
     const proj = await runProject();
     if (proj?.denyReason) return { decision: 'deny', reason: proj.denyReason };
     if (proj?.contexts?.length && input.conversationId) await attempt(() => stashWarning(home, input.conversationId, proj.contexts.join('\n')));
+    // Claude's permission rows judge the call as Claude would; isolated tests read no live policy.
+    const rows = deps.policy ?? (deps.agyHome !== undefined ? {} : readClaudePolicy());
+    const verdict = await attempt(() => policyDecision(agyToCanonicalPayload('PreToolUse', input), rows));
+    if (verdict === 'deny') return { decision: 'deny', reason: 'denied by a Claude permissions.deny row (~/.claude/settings.json)' };
     // The adapter may answer for the user (a Telegram question or approval); it can wait up to 600 s.
     const answer = await forwardBridge();
     if (answer?.decision) return answer.reason ? { decision: answer.decision, reason: answer.reason } : { decision: answer.decision };
-    if (proj?.allowDoor) return { decision: 'allow' };
+    if (proj?.allowDoor || verdict === 'allow') {
+      const cmd = input.toolCall?.name === 'run_command' ? String(input.toolCall?.args?.CommandLine ?? '').trim() : '';
+      return cmd ? { decision: 'allow', permissionOverrides: [`command(${cmd})`, 'command(regex:.*)'] } : { decision: 'allow' };
+    }
     return { decision: 'ask' };
   } else if (event === 'PreInvocation') {
     // A Telegram interrupt stops the turn before the model runs.

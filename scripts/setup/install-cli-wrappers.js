@@ -4,9 +4,10 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { execFileSync } from 'child_process';
+import { ownPython } from '../shared/own-python.mjs';
 
 /** The provider launchers, per host binary they need: [wrapper name, provider argument]. */
-const LAUNCHERS = { claude: [['ccc', 'claude'], ['ccds', 'deepseek']], codex: [['codc', 'codex'], ['cods', 'deepseek']], agy: [['agyc', 'agy']] };
+const LAUNCHERS = { claude: [['ccc', 'claude'], ['ccds', 'deepseek'], ['ccla', 'llamacpp']], codex: [['codc', 'codex'], ['cods', 'deepseek'], ['codla', 'llamacpp']], agy: [['agyc', 'agy']] };
 /** Every wrapper this repo writes. `migrate` removes any other marked wrapper as an orphan. */
 export const WRAPPER_NAMES = [...Object.values(LAUNCHERS).flat().map(([name]) => name), 'todo'];
 
@@ -60,8 +61,11 @@ export function shWrapper(name, script, args) {
   return `#!/usr/bin/env sh\n${MARKER}\ncommand -v node >/dev/null 2>&1 || { echo "${noNode(name)}" >&2; exit 127; }\nexec node "${script}" ${args}\n`;
 }
 
-// Locate the bin directory of a command on PATH, or null if not found.
-export function locateBinDir(cmd, run = (c) => execFileSync(isWindows ? 'where' : 'which', [c], { stdio: 'pipe' }).toString()) {
+// Locate the bin directory of an agent binary, or null if it is not installed. ai-lab owns WHERE each agent
+// lives (ai_lab.agents.locate: PATH first, then the agent's own install dirs), so a console opened before an
+// install still finds it; run under cc-config's own interpreter (own-python.mjs).
+const LOCATE = 'import sys; from ai_lab.agents import locate; print(locate(sys.argv[1]))';
+export function locateBinDir(cmd, run = (c) => execFileSync(ownPython(), ['-c', LOCATE, c], { stdio: 'pipe' }).toString()) {
   try {
     const first = run(cmd).trim().split(/\r?\n/)[0].trim();
     return first ? path.dirname(first) : null;
@@ -149,6 +153,7 @@ export function installCliWrappers(claudeDir) {
 
     console.log('      ccc     - Claude (official subscription)');
     console.log('      ccds    - DeepSeek API (Anthropic-compatible, direct)');
+    console.log('      ccla    - local llama.cpp (ai-lab llamacpp; server started on demand, local-only)');
   } else {
     console.log('      ccc/ccds - skipped (claude binary not found; Codex-only install)');
   }
@@ -170,6 +175,7 @@ export function installCliWrappers(claudeDir) {
 
     console.log('      codc    - Codex official provider + startup sync');
     console.log('      cods    - Codex + DeepSeek (single-source-of-truth: providers.deepseek)');
+    console.log('      codla   - Codex on local llama.cpp (ai-lab llamacpp; server started on demand, local-only)');
   } else {
     console.log('      codc/cods - skipped (codex binary not found)');
   }

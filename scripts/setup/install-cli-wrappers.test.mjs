@@ -30,3 +30,15 @@ test('legacy profile source removal preserves unrelated content on Windows and P
   assert.match(fs.readFileSync(win, 'utf8'), /keep/);
   assert.match(fs.readFileSync(zsh, 'utf8'), /keep/);
 });
+
+// 2026-11-29: setup ran in a console opened before agy's install, `where agy` missed it, and agyc was skipped.
+// The bin dir comes from ai-lab's one locator (PATH, then each agent's install dirs), under cc-config's python.
+test('an agent binary is located through ai-lab, and a miss is null', async () => {
+  const { locateBinDir } = await import('./install-cli-wrappers.js');
+  const seen = [];
+  const found = path.join('opt', 'agy', 'bin', 'agy');
+  const dir = locateBinDir('agy', (name) => { seen.push(name); return `${found}\n`; });
+  assert.equal(dir, path.dirname(found));
+  assert.deepEqual(seen, ['agy']);
+  assert.equal(locateBinDir('agy', () => { throw new Error('agy is not installed'); }), null);
+});

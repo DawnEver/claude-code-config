@@ -200,7 +200,7 @@ async function ipcRig({ approvalsFromTelegram = true, waitMs = 5000 } = {}) {
   fs.writeFileSync(settingsAlways, JSON.stringify({ toolPermission: 'always-proceed' }));
   const telegram = fakeTelegram();
   const ALICE = 42;
-  const bridge = new Bridge({
+  const bridge = new Bridge({ sessionPrs: () => ({}), displayNames: (ids, m) => Object.fromEntries(ids.map(i => [i, `${m} · ${i.replace(":", " · ")}`])),
     telegram, adapters: [claude, agy], machine: 'host-a', alertGraceMs: 60000,
     config: { projects: { proj: { chatId: -100 } }, fallbackChatId: -999, allowedUserIds: [ALICE], approvalsFromTelegram, idleCloseMinutes: 30, deleteClosedAfterHours: 24 },
     resolveContext: () => ({ project: 'proj', branch: 'main' }),
@@ -368,4 +368,10 @@ test('end to end over the Claude IPC: wrong token fails open to {}', async () =>
     assert.deepEqual(await forwardAgyHook('SessionStart', { conversationId: 'other' }, { runtimeFile: rt }), {});
     assert.deepEqual(ups, []);
   } finally { agy.close(); await claude.close(); }
+});
+
+test('waking an idle agy session is named unsupported with its cause', async () => {
+  const { FORGE_WAKE } = await import('./agy-adapter.mjs');
+  assert.equal(FORGE_WAKE.supported, false);
+  assert.match(FORGE_WAKE.cause, /idle session/);
 });

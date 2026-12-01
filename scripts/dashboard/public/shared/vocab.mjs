@@ -7,15 +7,24 @@
 const AGENT_NAMES = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity' };
 export const AGENTS = Object.keys(AGENT_NAMES);
 export const agentName = (agent) => AGENT_NAMES[agent] ?? agent;
+/** The vendor an agent's own login spends (its subscription): a turn whose provider is unresolved falls back to it. */
+export const AGENT_VENDORS = { claude: 'anthropic', codex: 'openai', agy: 'google' };
+const PROVIDER_NAMES = { deepseek: 'DeepSeek', anthropic: 'Anthropic', openai: 'OpenAI', openrouter: 'OpenRouter', kimi: 'Kimi', qwen: 'Qwen',
+  gemini: 'Gemini', google: 'Google', glm: 'GLM' };
+/** A provider's display name ('deepseek' -> 'DeepSeek'); an id with none shows as itself. */
+export const providerName = (p) => PROVIDER_NAMES[p] ?? p;
 /**
- * The platform a turn spends: its agent's own, unless its model is another provider's (DeepSeek served
- * through Claude Code or Codex). The Usage bars split by it; the model name is all a turn records.
+ * The platform a turn spends, from its provider (resolved once, by the host's scan: scripts/shared/
+ * turn-provider.mjs): its agent when the provider is the agent's own vendor (the subscription), else the
+ * provider (DeepSeek served through Claude Code or Codex). The Usage bars split by it. A turn whose provider
+ * is unresolved ('unknown': stored before turns carried one, or never backfilled) falls back to its agent,
+ * the scan resolver's own last step, so the page reads the store's history without rewriting it.
  */
-const MODEL_PLATFORMS = [[/^deepseek-/, 'deepseek']];
-export const PLATFORMS = [...AGENTS, ...new Set(MODEL_PLATFORMS.map(([, p]) => p))];
-export const platformOf = (agent, model) => MODEL_PLATFORMS.find(([re]) => re.test(model ?? ''))?.[1] ?? agent;
-const PLATFORM_NAMES = { deepseek: 'DeepSeek' };
-export const platformName = (p) => PLATFORM_NAMES[p] ?? agentName(p);
+const UNRESOLVED = new Set([null, undefined, '', 'unknown']);
+export const platformOf = (agent, provider) => (UNRESOLVED.has(provider) || provider === AGENT_VENDORS[agent] ? agent : provider);
+export const platformName = (p) => (AGENT_NAMES[p] ? agentName(p) : providerName(p));
+/** Platforms in bar order: the agents first, then the providers by name. */
+export const platformOrder = (a, b) => ((i) => i(a) - i(b))((p) => (AGENTS.includes(p) ? AGENTS.indexOf(p) : AGENTS.length)) || a.localeCompare(b);
 /** Each agent's Telegram Topic icon color (createForumTopic icon_color: one of the six Telegram allows). */
 export const TOPIC_ICON_COLORS = { claude: 16478047, codex: 9367192, agy: 7322096 };
 

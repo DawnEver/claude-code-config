@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// bridge-hook.js — mirror a Claude session's turns, state and questions to its Telegram Topic.
+// bridge-hook.js — mirror a Claude session's turns and state to its Telegram Topic.
 //
 // The model is not trusted to call the channel's `reply` tool, so — like the Codex adapter
 // does for Codex — the session is mirrored mechanically through one authenticated call to the
@@ -8,11 +8,10 @@
 //   UserPromptSubmit -> prompt;  Stop -> final (every text block of the turn; the adapter
 //   drops blocks it already sent; with the background shells and agents still running, by
 //   their tool call, so the adapter ends the others);  StopFailure -> failed final;
-//   PreToolUse / PostToolUse / PostToolUseFailure -> activity running (PostToolUse(AskUserQuestion)
-//   -> answer), and for a shell, a monitor or an agent its task: started, ended, or left in the
+//   PreToolUse / PostToolUse / PostToolUseFailure -> activity running, and for a shell, a monitor or an agent its task: started, ended, or left in the
 //   background;  Notification -> waiting-approval | waiting-input (with its message) | idle.
 // Every tool event reaches it: PostToolUse / PostToolUseFailure for every tool, and Notification
-// and PreToolUse (with AskUserQuestion's `--question` call) through claude-hook.mjs, which runs
+// and PreToolUse through claude-hook.mjs, which runs
 // this script in a worker thread beside the loop guard.
 // SessionEnd is not mirrored: it also fires on in-process /clear and /resume, and the end of
 // the process is already observed by the daemon as its channel's socket closing.
@@ -34,12 +33,10 @@
 // its next turn.
 // Every call carries the session's `transcriptPath`: when agent view relaunches a conversation
 // under a new id, Claude Code appends a `continued-in` record there, and the adapter reads it.
-// PreToolUse(AskUserQuestion) is a `question` call instead, answered at once: in a turn started
-// from Telegram the daemon posts the question there and the hook DENIES the terminal dialog,
-// telling the model to end its turn; the answer tapped on Telegram arrives as the next message.
-// (It used to hold the call open up to ten minutes for the answer, which no 5 s hook can.)
+// AskUserQuestion never runs (user ruling 2026-11-29; no-ask-hook.js denies it): a question is
+// reply text, mirrored with the turn's final.
 //
-// Fail-open and silent: hook stdout can inject context, so only question denials and deliveries
+// Fail-open and silent: hook stdout can inject context, so only deliveries
 // print; every failure exits 0. A no-op unless the daemon's runtime file exists.
 
 import fs from 'fs';
@@ -49,6 +46,7 @@ import { spawn } from 'child_process';
 import { createHash } from 'crypto';
 import { fileURLToPath } from 'url';
 import { isMain } from '../shared/is-main.mjs';
+import { isLocalOnly } from '../shared/local-only.mjs';
 import { isAlive } from '../shared/owner-lock.mjs';
 import { RUNTIME_FILE, SPOOL_NAMES } from '../bridge/runtime-paths.mjs';
 
@@ -242,13 +240,6 @@ export function taskFor(payload) {
   }
 }
 
-/** `Q -> A` lines of an answered AskUserQuestion, from its tool response or input. */
-export function answerText(payload) {
-  const answers = payload.tool_response?.answers ?? payload.tool_input?.answers;
-  if (!answers || typeof answers !== 'object') return '';
-  return Object.entries(answers).map(([q, a]) => `${q} -> ${[].concat(a).join(', ')}`).join('\n');
-}
-
 /** The mirror call for one hook payload, or null when there is nothing to send. */
 export function mirrorFor(payload) {
   const sessionId = payload?.session_id;
@@ -278,8 +269,7 @@ export function mirrorFor(payload) {
     return { ...base, kind: 'final', status: 'failed', text };
   }
   const event = payload?.hook_event_name;
-  if (event === 'PostToolUse' && payload.tool_name === 'AskUserQuestion') return { ...base, kind: 'answer', text: answerText(payload) };
-  if ((event === 'PreToolUse' && payload.tool_name !== 'AskUserQuestion') || event === 'PostToolUse' || event === 'PostToolUseFailure') {
+  if (event === 'PreToolUse' || event === 'PostToolUse' || event === 'PostToolUseFailure') {
     const task = event === 'PostToolUse' && payload.tool_name === 'TaskStop' ? stoppedTask(payload) : taskFor(payload);
     return { ...base, kind: 'activity', state: 'running', ...(task ? { task } : {}) };
   }
@@ -291,28 +281,6 @@ export function mirrorFor(payload) {
     return { ...base, kind: 'activity', state, ...(text ? { text } : {}) };
   }
   return null;
-}
-
-/** The `question` call for a PreToolUse(AskUserQuestion) payload, or null. */
-export function questionFor(payload) {
-  if (payload?.hook_event_name !== 'PreToolUse' || payload.tool_name !== 'AskUserQuestion') return null;
-  const questions = payload.tool_input?.questions;
-  const sessionId = payload.session_id;
-  return Array.isArray(questions) && questions.length && sessionId ? { sessionId, questions, wait: true } : null;
-}
-
-
-const QUESTION_POSTED = 'This turn came from Telegram, so the question was posted to the user\'s Telegram Topic instead of the terminal. '
-  + 'Do not ask it again: end your turn now. The user\'s answer arrives as the next message.';
-
-/**
- * PreToolUse output for a question the daemon took: posted to Telegram (a turn started there),
- * the terminal dialog is denied and the answer comes as the next message. Otherwise null: the
- * terminal dialog shows (a locally typed turn, or no bridge).
- */
-export function questionOutput(r) {
-  if (!r?.posted) return null;
-  return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: QUESTION_POSTED } };
 }
 
 /** Stop output that continues the session with queued Telegram messages, or null. */
@@ -538,7 +506,7 @@ export function startSender({ lease = LEASE_FILE, now = Date.now(), start = () =
 const spoolPending = () => fs.existsSync(SPOOL_FILE) || fs.existsSync(INFLIGHT_FILE);
 
 // Delivery never waits for a particular event: EVERY run of this hook (prompt, tool call, stop,
-// notification, question) that finds the spool pending and no live sender starts the one detached
+// notification) that finds the spool pending and no live sender starts the one detached
 // sender. Two stats when nothing is pending.
 let senderStarted = false;
 const ensureSender = () => { if (!senderStarted && spoolPending()) senderStarted = startSender(); };
@@ -548,6 +516,8 @@ const spoolable = (call) => call.kind !== 'activity' || Boolean(call.text) || Bo
 
 async function main() {
   if (process.argv.includes('--send-spool')) { await sendSpool(); return; }
+  // A local-only session (ccla) is never mirrored: its prompts and answers stay on this machine.
+  if (isLocalOnly()) return;
   // Most entries run async, so calls can reach the daemon out of order: the stamp orders them.
   const at = Date.now();
   if (!fs.existsSync(RUNTIME_FILE)) return;
@@ -559,15 +529,6 @@ async function main() {
   const claudePid = claudePidOfHook();
   const route = { ...(typeof payload.transcript_path === 'string' && payload.transcript_path ? { transcriptPath: payload.transcript_path } : {}),
     ...(claudePid ? { claudePid } : {}) };
-  // Only the dedicated AskUserQuestion step asks: Claude Code merges hook entries with an
-  // identical command, so the catch-all mirror must not be that step's twin.
-  const question = process.argv.includes('--question') ? questionFor(payload) : null;
-  if (question) {
-    const out = questionOutput(await callHub('question', { ...question, ...route }));
-    // Flushed before the process exits: stdout may be an asynchronous pipe.
-    if (out) await new Promise((done) => process.stdout.write(JSON.stringify(out), done));
-    return;
-  }
   const mirror = mirrorFor(payload);
   if (!mirror) return;
   const call = { ...mirror, ...route, at };

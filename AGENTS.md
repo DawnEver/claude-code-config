@@ -32,7 +32,7 @@ Cross-platform config sync & multi-host harness for **Claude Code**, **Codex**, 
 
 ### Structure
 - `scripts/setup/`: `setup.js` (links for `~/.claude`, `~/.codex`, `~/.gemini/config`), `check-links.js` (link + config self-heal), `doctor.js` (invariants), `codex-config-compose.mjs` & `codex-hooks.mjs` (composed `~/.codex/config.toml` + merged `hooks.json`), `agy-config.mjs` (merges `cc-config` hook into `~/.gemini/config/hooks.json`, `cc-market` into `plugins.json`, and `agy-statusline.mjs` with `telemetry: true` into `~/.gemini/antigravity-cli/settings.json`; cleans legacy `session-bridge` MCP), `install-cli-wrappers.js`, `settings-hooks.mjs`, `setup-vscode.js`.
-- `scripts/bridge/`: per-machine Telegram & dashboard daemon (`daemon.mjs`, `telegram.mjs`, `lifecycle.mjs`, `activity-board.mjs`, `context.mjs`, `jsonrpc.mjs`, `ensure.mjs`, `install-service.mjs`), host adapters (`claude-adapter.mjs` with `registerLocal`, `codex-adapter.mjs` over WebSocket `ws-stream.mjs`, `agy-adapter.mjs`), `send-attachment.mjs` (CLI attachment sender for Codex/agy/Claude), and collectors (`quota.mjs` + `quota-series.mjs` + `extra-resets.mjs`, `balances.mjs`, `resources.mjs`, `forges.mjs`, `hpc.mjs`, `dashboard-push.mjs`). Details: `docs/bridge.md`.
+- `scripts/bridge/`: per-machine Telegram & dashboard daemon (`daemon.mjs`, `telegram.mjs`, `lifecycle.mjs`, `activity-board.mjs`, `context.mjs`, `jsonrpc.mjs`, `ensure.mjs`, `install-service.mjs`), host adapters (`claude-adapter.mjs` with `registerLocal`, `codex-adapter.mjs` over WebSocket `ws-stream.mjs`, `agy-adapter.mjs`), `send-attachment.mjs` (CLI attachment sender for Codex/agy/Claude), and collectors (`quota.mjs` over ai-lab's `python -m ai_lab.usage` + `extra-resets.mjs`, `resources.mjs`, `forges.mjs`, `hpc.mjs`, `dashboard-push.mjs`). Details: `docs/bridge.md`.
 - `scripts/dashboard/`: Cloudflare Worker + Durable Object (`worker.mjs`, `api.mjs`, `auth.mjs`, `registry.mjs` persisted in DO KV, `notify.mjs`, `usage-store.mjs`, `deploy.mjs`) and Telegram Mini App (`public/`, shared `public/shared/vocab.mjs`). Wire schema: `scripts/shared/dashboard-schema.mjs`. Details: `docs/dashboard.md`.
 - `scripts/usage/`: transcript parsers & incremental scanner (`transcripts.mjs`, `scan.mjs`, `push.mjs`, `query.mjs` via `npm run usage`). Details: `docs/usage.md`.
 - `scripts/runtime/`: `cc.js` (`ccc`/`ccds`), `codex.js` (`codc`/`cods`), `agy.js` (`agyc`) + pure `*-launcher.mjs` helpers, `repo-automode.mjs` (`isTrustedRepo` + `.claude/automode.json` for `~/.claude/trusted-origins`), `win-spawn.mjs`, `todo-launcher.mjs`. All three host launchers spawn via `<recorded python> -m ai_lab.session` (`scripts/shared/session-launcher.mjs`).
@@ -47,7 +47,8 @@ Cross-platform config sync & multi-host harness for **Claude Code**, **Codex**, 
 
 ### CLI Tools
 - `ccc` / `ccds` (`ccc --seat <alias>`) — Claude Code launchers.
-- `codc` / `cods` — Codex launchers.
+- `ccla` — Claude Code on a local llama.cpp model (ai-lab `llamacpp`; server started on demand, session local-only: no bridge mirror, MCP or web tools). Setup: ai-lab `docs-src/local-llama.md`.
+- `codc` / `cods` — Codex launchers; `codla` — Codex on the same local llama.cpp model, local-only like `ccla`.
 - `agyc` — Antigravity CLI launcher (installed where `agy` is on PATH).
 - `todo` — Task list CLI (`todo`, `todo <text>`, `todo rm <id>`).
 

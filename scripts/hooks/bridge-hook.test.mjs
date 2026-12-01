@@ -6,7 +6,7 @@ import path from 'path';
 import net from 'net';
 import { spawn } from 'child_process';
 import { fileURLToPath } from 'url';
-import { turnTexts, backgroundTasks, parseJsonl, mirrorFor, questionFor, questionOutput, deliverOutput, callHub, spool, readSpool,
+import { turnTexts, backgroundTasks, parseJsonl, mirrorFor, deliverOutput, callHub, spool, readSpool,
   sendSpool, startSender, claudePidOfHook, outcomeOf, CALL_MS, LEASE_STALE_MS } from './bridge-hook.js';
 import { ClaudeAdapter } from '../bridge/claude-adapter.mjs';
 import { tempDir } from '../shared/temp-dir.mjs';
@@ -135,31 +135,15 @@ test('mirrorFor: tool use is activity, notifications map to states, SessionEnd i
   const env = {};
   const at = (p) => mirrorFor({ session_id: 's', ...p }, env);
   assert.deepEqual(at({ hook_event_name: 'PreToolUse', tool_name: 'Bash' }), { sessionId: 's', kind: 'activity', state: 'running' });
-  assert.deepEqual(at({ hook_event_name: 'PostToolUse', tool_name: 'AskUserQuestion', tool_response: { answers: { 'Which?': 'A', 'Also?': ['x', 'y'] } } }),
-    { sessionId: 's', kind: 'answer', text: 'Which? -> A\nAlso? -> x, y' });
   assert.deepEqual(at({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' }),
     { sessionId: 's', kind: 'activity', state: 'waiting-approval', text: 'Claude needs your permission to use Bash' });
   assert.equal(at({ hook_event_name: 'Notification', notification_type: 'idle_prompt', message: 'Claude is waiting for your input' }).text, undefined, 'idle is no news');
-  assert.equal(at({ hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion' }), null, 'a question is its own call');
   assert.equal(at({ hook_event_name: 'Notification', notification_type: 'permission_prompt' }).state, 'waiting-approval');
   assert.equal(at({ hook_event_name: 'Notification', notification_type: 'idle_prompt' }).state, 'idle');
   assert.equal(at({ hook_event_name: 'Notification', notification_type: 'elicitation_dialog' }).state, 'waiting-input');
   assert.equal(at({ hook_event_name: 'Notification', notification_type: 'auth_success' }), null);
   for (const reason of ['prompt_input_exit', 'clear', 'resume', 'other'])
     assert.equal(at({ hook_event_name: 'SessionEnd', reason }), null, `${reason}: the channel socket closing is the only end signal`);
-});
-
-test('questionFor and questionOutput: AskUserQuestion only; a question posted to Telegram denies the dialog, never waits', () => {
-  const tool_input = { questions: [{ question: 'Which?', header: 'H', multiSelect: false, options: [{ label: 'A', description: '' }] }] };
-  assert.deepEqual(questionFor({ hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion', session_id: 's', tool_input }, {}),
-    { sessionId: 's', questions: tool_input.questions, wait: true });
-  assert.equal(questionFor({ hook_event_name: 'PreToolUse', tool_name: 'Bash', session_id: 's', tool_input }, {}), null);
-  assert.equal(questionFor({ hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion', session_id: 's', tool_input: {} }, {}), null);
-  const out = questionOutput({ posted: true });
-  assert.equal(out.hookSpecificOutput.permissionDecision, 'deny');
-  assert.match(out.hookSpecificOutput.permissionDecisionReason, /Telegram/);
-  assert.equal(questionOutput({ answers: null }), null, 'a locally typed turn shows the terminal dialog');
-  assert.equal(questionOutput(null), null, 'no bridge: the terminal dialog');
 });
 
 test('claudePidOfHook reads the CLAUDE_PID Claude Code gives its hooks; none outside Claude Code', () => {
@@ -213,7 +197,6 @@ test('callHub delivers to a live hub, and resolves quietly when none runs', asyn
     const runtimeFile = path.join(dir, 'runtime.json');
     fs.writeFileSync(runtimeFile, j({ port, token: hub.token }));
     assert.deepEqual(await callHub('mirror', { sessionId: 's', kind: 'final', text: 'ok' }, { runtimeFile }), { ok: true, routed: false });
-    assert.deepEqual(await callHub('question', { sessionId: 's', questions: [{ question: 'q' }], wait: true }, { runtimeFile }), { answers: null });
     assert.equal(await callHub('mirror', { sessionId: 's', kind: 'final', text: 'x' }, { runtimeFile: path.join(dir, 'none.json') }), null);
   } finally { await hub.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
@@ -478,7 +461,7 @@ test('a hung bridge costs a hook one bounded call, and the call is spooled; a li
 
 test('a pending spool is drained by a PreToolUse or PostToolUse hook, with no Stop', async () => {
   for (const [label, payload, args] of [
-    ['PreToolUse(AskUserQuestion) --question', { hook_event_name: 'PreToolUse', session_id: 's', tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'q?' }] } }, ['--question']],
+    ['PreToolUse(Bash)', { hook_event_name: 'PreToolUse', session_id: 's', tool_name: 'Bash', tool_use_id: 'u0', tool_input: { command: 'true' } }, []],
     ['PostToolUse(Read)', { hook_event_name: 'PostToolUse', session_id: 's', tool_name: 'Read', tool_use_id: 'u1', tool_input: {} }, []],
   ]) {
     const home = tempDir('bh-home-');

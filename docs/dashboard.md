@@ -83,6 +83,8 @@ no API, no authentication.
   exported; `Bridge.dashboardSessions()` is the one place that decides it.
 - **Name**: the session's own name (its `/rename`, else its native title), else its Topic title
   -- never the project name, which is the row's meta.
+- **Display**: dev-lab's session display `<machine> · <agent> · <suffix>` (the Topic title's, see bridge.md),
+  in the row's meta in place of the host, and searched; null when its door failed.
 - **Waiting**: a `needs_approval` / `needs_input` session carries `waiting` (at most
   `WAITING_MAX` = 300 characters, dropped at the boundary for any other status): what it waits
   for — Claude's channel permission request (`Bash: <description>`), else the Notification's
@@ -225,14 +227,26 @@ another host, is ignored. Declare it on the one host whose logins reach the clus
 
 ## Quota
 
-Antigravity's quota is its statusLine payload's `quota` (`{<pool>-<span>: {remaining_fraction, reset_in_seconds}}`),
-teed by `scripts/hooks/agy-statusline.mjs` (agy `settings.json` `statusLine.command`) into one series per pool
-(`agy-usage-<login>-<pool>.jsonl`). Each pool is its own account, `agy:<email>|<pool>`; a session spends the freshest.
+Every account's reading comes from ONE tool, ai-lab's `python -m ai_lab.usage` (ai-lab owns the providers
+and their auth), run under cc-config's own interpreter (`scripts/shared/own-python.mjs`): one adapter per
+harness and provider, one series format and store, one record per account (quota windows with use, reset,
+trend cells and forecast; balances per currency; or an error naming its cause and its door). cc-config only
+feeds it what a harness hands cc-config, and renders:
 
-Each host's `AccountReader` (`scripts/bridge/quota.mjs`) groups its Claude config dirs by
-seat, checks each login against `seats`, and computes every window's use, trend and forecast
-(`accountModels()`); the push carries the result as `accounts[]` — numbers only, no rendering. One algorithm, on the host, where the inputs live (statusLine series, the Codex
-app-server); the Worker never recomputes it.
+- **Claude**: `scripts/hooks/hud-hook.js` pipes each statusLine payload to `record claude --dir <config dir>`
+  (a detached child: the line never waits); the account is the dir's `.claude.json` login.
+- **Codex**: the bridge pipes each new app-server `account/rateLimits` snapshot of a home to
+  `record codex --dir <home>`.
+- **Antigravity**: `scripts/hooks/agy-statusline.mjs` (agy `settings.json` `statusLine.command`) pipes its
+  payload to `record agy --json` and prints the pools it reads; the bridge runs `probe agy` (agy's zero-token
+  `-p /quota`) every 10 min. Each pool is its own account, `agy:<email>|<pool>`; a session spends the freshest.
+  A probe that cannot run is a problem on every agy account, so a stale reading names its cause.
+- Recording happens only on a host with a configured dashboard (`recordsQuota`), the one reader of the series.
+
+Each host's `AccountReader` (`scripts/bridge/quota.mjs`) reads the records (`read --json`, every 30 s in the
+background), groups its Claude config dirs by seat, checks each login against `seats` and builds the account
+models (`accountModels()`); the push carries the result as `accounts[]` — numbers only, no rendering. One
+algorithm, on the host, where the inputs live; the Worker never recomputes it.
 
 - **Per account, not per host**: the Worker merges an account reported by several hosts
   (`key` = agent + email + org) into its freshest reading (`at`) and lists every host on it.
@@ -313,13 +327,17 @@ carries Codex's own `modelProvider` (`openai` = the subscription). Its pinned ca
 "bridge": { "balances": [{ "provider": "deepseek" }, { "provider": "deepseek", "label": "lab", "keyUsername": "api-key-lab" }] }
 ```
 
-Its key is `api:<provider>:<label|default>` (`balances.mjs balanceKey`), so every host reading it,
+Its key is `api:<provider>:<label|default>` (ai-lab `BalanceEntry.key`), so every host reading it,
 whatever key it holds, reports the same account, and a host without the key still attributes
-its sessions to it. An API-key session spends its provider's unlabeled entry. Each host holding
-the key (the git credential store; `keyUsername` defaults to the provider's session username in
-the provider cache) reads it every 15 min in the background (`BalanceReader`). A provider is one
-reader in `READERS`: DeepSeek has one (`/user/balance`, per currency). Anthropic and OpenAI expose
-no balance to an API key — only spend, through an Admin key — so they read as `no balance API`.
+its sessions to it. An API-key session spends its provider's unlabeled entry. Each host reads it
+every 15 min in the background (`AccountReader`, `read --balance provider[:label[:keyUsername]]`) with the key in the git credential store
+(`keyUsername` defaults to ai-lab's `session` task key). A configured entry never vanishes: what stops a read
+(the provider not in ai-lab's catalogue, no key on this host, an HTTP error) is the account's error, naming its
+cause and its door; the registry never lets a host's error replace another host's reading. A provider is one
+reader in ai-lab's `BALANCE_READERS` (`ai_lab/usage/balances.py`): DeepSeek (`/user/balance`, per currency),
+OpenRouter (`/api/v1/credits`, bought minus spent, USD), Kimi (`/v1/users/me/balance`, CNY on `.cn`, USD on
+`.ai`). Every other catalogue provider (Anthropic and OpenAI: spend only, through an Admin key; Gemini, Qwen,
+GLM, ...) reads as `unsupported: <provider> exposes no balance API to an API key`.
 
 ## Alerts
 

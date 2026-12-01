@@ -383,3 +383,34 @@ test('inject: no-marker append is byte-stable across two injections with exactly
   assert.equal(second.status, 'no-change');
   assert.equal(readFileSync(path, 'utf8'), afterFirst);
 });
+
+test('a local row (auth "local") reaches codex without projection rules and without env_key', () => {
+  const cache = { providers: { llamacpp: { auth: 'local', endpoints: { openai: 'http://127.0.0.1:8080/v1' }, models: { base: 'qwen3.8-27b' } } } };
+  const view = codexView({ providers: {} }, cache);
+  assert.equal(view.providers.llamacpp.baseUrl, 'http://127.0.0.1:8080/v1');
+  const block = generateModelProvidersBlock(view);
+  assert.ok(block.includes(`[model_providers.llamacpp]
+name = "llamacpp"
+base_url = "http://127.0.0.1:8080/v1"
+wire_api = "responses"
+`), block);
+  assert.doesNotMatch(block, /env_key/);
+});
+
+test('a catalogue row named like a codex built-in provider is never written (codex refuses the whole config)', () => {
+  const cache = { providers: { ollama: { auth: 'local', endpoints: { openai: 'http://localhost:11434/v1' }, models: {} } } };
+  assert.equal(generateModelProvidersBlock(codexView({ providers: {} }, cache)), '');
+});
+
+test('withModels adds a schema-complete entry for each missing model and keeps the rest', async () => {
+  const { withModels } = await import('./inject-codex-providers.mjs');
+  const base = JSON.stringify({ models: [{ slug: 'qwen3.8-27b', shell_type: 'shell_command' }] });
+  const out = JSON.parse(withModels(base, ['qwen3.8-27b', 'qwen3-coder-30b-a3b']));
+  assert.deepEqual(out.models.map((m) => m.slug), ['qwen3.8-27b', 'qwen3-coder-30b-a3b']);
+  const added = out.models[1];
+  assert.equal(added.shell_type, 'shell_command');
+  assert.equal(added.apply_patch_tool_type, 'freeform');
+  assert.ok(added.base_instructions, 'codex requires base_instructions');
+  assert.equal(withModels(base, ['qwen3.8-27b']), base, 'nothing missing: unchanged');
+  assert.deepEqual(JSON.parse(withModels('', ['m'])).models.map((m) => m.slug), ['m'], 'no catalog yet');
+});
