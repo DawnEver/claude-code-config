@@ -129,7 +129,7 @@ function resolveHookScript(repoRoot, stem) {
 }
 
 /** Run dev-lab's declarative shell-deny guard directly from its data files (fail closed). */
-function runDeclarativeShellGuard({ repoRoot, cwd, payload, payloadJson, childEnv, timeout = 5000, run = spawnSync }) {
+function runDeclarativeShellGuard({ repoRoot, cwd, payload, payloadJson, childEnv, timeout = 20000, run = spawnSync }) {
   const commandText = String(payload?.tool_input?.command ?? '').trim();
   if (REPAIR_RE.test(commandText)) return { code: 0, stdout: '', stderr: '' };
   const engine = resolveHookScript(repoRoot, 'deny-commands');
@@ -139,7 +139,10 @@ function runDeclarativeShellGuard({ repoRoot, cwd, payload, payloadJson, childEn
   if (!fs.existsSync(engine) || !fs.existsSync(rules)) {
     return { code: 2, stdout: '', stderr: `agent-guard: no engine at ${engine} or no rules at ${rules} -- refused (fail closed); repair: ${repair}` };
   }
-  const r = run(process.execPath, [engine, rules], { cwd, input: payloadJson, encoding: 'utf8', timeout, env: childEnv, windowsHide: true });
+  // deny-commands gives internal Python sub-judges (liverun, shelllife, clone-check) 15 s; give the outer
+  // engine at least 20 s so its structured refusal/admission wins over an opaque outer ETIMEDOUT.
+  const effectiveTimeout = Math.max(timeout, 20000);
+  const r = run(process.execPath, [engine, rules], { cwd, input: payloadJson, encoding: 'utf8', timeout: effectiveTimeout, env: childEnv, windowsHide: true });
   if (r.status === 2) return { code: 2, stdout: r.stdout || '', stderr: r.stderr || '' };
   if (r.error || r.status !== 0) {
     return { code: 2, stdout: '', stderr: engineFailure('the engine', r, `re-run agent_guard install from the current kit: ${repair}`) };
