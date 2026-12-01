@@ -223,3 +223,56 @@ export function installAgyStatusLine({ settingsFile = AGY_SETTINGS, scriptsDir, 
   writeFileAtomic(settingsFile, next);
   return { status: 'written' };
 }
+
+/** Claude's user permission layer, the one source agy's command rules are projected from. */
+export const CLAUDE_USER_SETTINGS = path.join(os.homedir(), '.claude', 'settings.json');
+/** The rules setup last wrote into agy's `permissions`, so a re-merge replaces only its own. */
+export const AGY_PERMISSIONS_LEDGER = path.join(AGY_DIR, 'harness-hooks', 'permissions.json');
+
+const globToRegex = glob => glob.replace(/\\/g, '/').split('*').map(s => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*');
+const SHELL_ROW = /^(?:Bash|PowerShell)\(([\s\S]+)\)$/;
+
+/**
+ * Claude's shell permissions as agy `command(...)` rules (agy evaluates deny > ask > allow, and an allowed
+ * command also runs outside its terminal sandbox without a prompt). A bare `Bash`/`PowerShell` allow is
+ * Claude's "every shell command the guards pass", so it becomes `command(regex:.*)`; a `Bash(<glob>)` row
+ * becomes the anchored regex of its glob. The family deny rows still judge every call in the agy hook.
+ */
+export function projectAgyPermissions(claude = {}) {
+  const allowRows = Array.isArray(claude.allow) ? claude.allow.map(r => String(r).trim()) : [];
+  const denyRows = Array.isArray(claude.deny) ? claude.deny.map(r => String(r).trim()) : [];
+  const rule = glob => `command(regex:^${globToRegex(glob.trim())}$)`;
+  const wholeShell = allowRows.some(r => ['Bash', 'PowerShell', 'Bash(*)', 'PowerShell(*)'].includes(r));
+  const allow = wholeShell ? ['command(regex:.*)']
+    : allowRows.map(r => SHELL_ROW.exec(r)?.[1]).filter(Boolean).map(rule);
+  const deny = denyRows.map(r => SHELL_ROW.exec(r)?.[1]).filter(Boolean).map(rule);
+  return { allow: [...new Set(allow)], deny: [...new Set(deny)] };
+}
+
+/**
+ * Merge the projection into agy's settings.json `permissions`: the user's own rules are kept verbatim, the
+ * rules setup wrote last time (the ledger) are replaced. Returns { status: 'written'|'unchanged', rules }.
+ */
+export function installAgyPermissions({ settingsFile = AGY_SETTINGS, claudeSettingsFile = CLAUDE_USER_SETTINGS,
+  ledgerFile = AGY_PERMISSIONS_LEDGER } = {}) {
+  if (process.env.NODE_TEST_CONTEXT && [settingsFile, ledgerFile].some(f => [AGY_SETTINGS, AGY_PERMISSIONS_LEDGER].includes(path.resolve(f))))
+    throw new Error('refusing to write the live agy settings from a test: give the test a temp HOME');
+  const claude = readJson(claudeSettingsFile)?.permissions ?? {};
+  const rules = projectAgyPermissions(claude);
+  const previous = readJson(ledgerFile) ?? {};
+  const { before, value } = readObject(settingsFile);
+  const current = value.permissions && typeof value.permissions === 'object' && !Array.isArray(value.permissions) ? value.permissions : {};
+  const merged = { ...current };
+  for (const key of ['allow', 'deny']) {
+    const ours = new Set(Array.isArray(previous[key]) ? previous[key] : []);
+    const users = (Array.isArray(current[key]) ? current[key] : []).filter(r => !ours.has(r));
+    merged[key] = [...users, ...rules[key].filter(r => !users.includes(r))];
+  }
+  const next = JSON.stringify({ ...value, permissions: merged }, null, 2) + '\n';
+  fs.mkdirSync(path.dirname(ledgerFile), { recursive: true });
+  writeFileAtomic(ledgerFile, JSON.stringify(rules, null, 2) + '\n');
+  if (next === before) return { status: 'unchanged', rules };
+  fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
+  writeFileAtomic(settingsFile, next);
+  return { status: 'written', rules };
+}

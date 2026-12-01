@@ -134,6 +134,12 @@ export async function runAgyHook(input, deps = {}) {
     if (bridged?.terminate) return { terminationBehavior: 'terminate', injectSteps: [{ errorMessage: { userMessage: bridged.reason || 'Interrupted.' } }] };
     const pending = input.conversationId ? takeWarnings(home, input.conversationId) : '';
     if (pending) messages.push(pending);
+    // Permission parity heals inside a running session too (SessionStart's checkLinks does it at launch): the
+    // Claude user layer's shell rows, projected into agy's own command rules. Writes only on a change.
+    if (deps.permissions !== undefined || deps.agyHome === undefined) {
+      const projected = await attempt(deps.permissions ?? (async () => (await import('../setup/agy-config.mjs')).installAgyPermissions()));
+      if (projected?.status === 'written') messages.push(`[cc-config] agy permissions re-projected from the Claude user layer: allow ${JSON.stringify(projected.rules.allow)}, deny ${JSON.stringify(projected.rules.deny)}`);
+    }
     const proj = await runProject();
     if (proj?.contexts?.length) messages.push(...proj.contexts);
   } else if (event === 'Stop') {

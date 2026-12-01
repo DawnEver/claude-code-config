@@ -167,6 +167,40 @@ test('trusted repositories enforce deny-commands (fail closed when missing), hoo
   assert.equal(repair.denyReason, undefined);
 });
 
+// Parity with Claude's permission layers: the user layer (~/.claude/settings.json) is read too. A bare `Bash` /
+// `PowerShell` allow admits every shell command the guards passed (Claude's semantics, compound included), and every
+// layer's `deny` rows refuse a command or any of its segments. Planted controls: no user layer -> `ask` again.
+test('agy applies the Claude user permission layer: a bare shell allow admits git, its deny rows still refuse', async t => {
+  const { root, runGit } = makeRepo(t, {
+    origin: 'git@github.com:org/consumer-a.git',
+    settings: { permissions: { allow: ['Bash(.venv/Scripts/python.exe -m dev_lab.dev.verify *)'] } },
+  });
+  const home = tempDir('user-home-');
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(home, '.claude'));
+  fs.writeFileSync(path.join(home, '.claude', 'settings.json'), JSON.stringify({
+    permissions: { allow: ['Bash', 'PowerShell', 'Read'], deny: ['Bash(git push --force*)', 'Bash(git reset --hard*)'] },
+  }));
+  const trust = ['github.com/org/*'];
+  const call = (cmd, h = home) => runProjectGuards('PreToolUse', {
+    conversationId: 'c1', workspacePaths: [root],
+    toolCall: { name: 'run_command', args: { CommandLine: cmd } },
+  }, { host: 'agy', trust, runGit, home: h, family: allowingFamily(t) });
+
+  assert.equal(call('git commit -m "feat: x"').allowDoor, true);
+  assert.equal(call('git worktree add -b pr/t/f .claude/worktrees/f origin/integrate/main').allowDoor, true);
+  assert.equal(call('git add a.txt; git commit -m x').allowDoor, true);
+  const forced = call('git fetch origin && git push --force origin main');
+  assert.equal(forced.allowDoor, false);
+  assert.match(forced.denyReason, /Bash\(git push --force\*\)/);
+  assert.match(call('git reset --hard HEAD').denyReason, /git reset --hard/);
+
+  const bare = tempDir('bare-home-');
+  t.after(() => fs.rmSync(bare, { recursive: true, force: true }));
+  assert.equal(call('git commit -m x', bare).allowDoor, false);
+  assert.equal(call('.venv/Scripts/python.exe -m dev_lab.dev.verify --quick', bare).allowDoor, true);
+});
+
 test('findProjectRootWithClaudeSettings stops at git root', t => {
   const { root } = makeRepo(t);
   const sub = path.join(root, 'a', 'b');

@@ -12,7 +12,7 @@ setup never creates another host's home.
 | `skills/<name>` | one link per skill | `skills/<name>` (`discoverSkillLinks()`, shared with Codex) |
 | `hooks.json` | **merged** | named hook `cc-config`, which runs `scripts/hooks/agy-hook.mjs` |
 | `plugins.json` | **merged** | one `entries` item for the cc-market checkout, with `include_only` set |
-| `~/.gemini/antigravity-cli/settings.json` | **merged** | `statusLine` (`telemetry: true`) -> `scripts/hooks/agy-statusline.mjs`; written only when unset or already ours |
+| `~/.gemini/antigravity-cli/settings.json` | **merged** | `statusLine` (`telemetry: true`) -> `scripts/hooks/agy-statusline.mjs`; written only when unset or already ours. `permissions.allow`/`deny`: the Claude user layer's shell rows as `command(...)` rules (`installAgyPermissions`, re-projected at every session start; the user's own rules kept, the previous projection recorded in `harness-hooks/permissions.json`) |
 
 Like Codex, `agy` has no Claude channel protocol, so setup installs no `session-bridge` MCP server in
 `mcp_config.json` (and cleans up any legacy managed `session-bridge` entry while preserving user MCP
@@ -58,14 +58,23 @@ external clones.
 | Event | Does | Output |
 |---|---|---|
 | SessionStart | Detached: `syncBeforeLaunch` + `ensureDaemon`. Inline: `checkLinks`, `doctor --hook`, plus trusted `.claude/settings.json` `SessionStart` hooks | `injectSteps` system message listing warnings/FAILs/context |
-| PreToolUse `*` (timeout 660 s) | `guardCall(..., {host: 'agy'})`, then trusted project guards via `project-guard-bridge.mjs`, then the bridge (up to 600 s in Telegram-started turns), then `permissions.allow` `Bash(...)` family doors | `{decision: "deny", reason}`, bridge `{decision, reason}`, `{decision: "allow"}` for sanctioned doors, else `{decision: "ask"}` |
+| PreToolUse `*` (timeout 660 s) | `guardCall(..., {host: 'agy'})`, then trusted project guards via `project-guard-bridge.mjs`, then the bridge (up to 600 s in Telegram-started turns), then Claude's permission layers | `{decision: "deny", reason}`, bridge `{decision, reason}`, `{decision: "allow"}` for an admitted shell command, else `{decision: "ask"}` |
 | PreInvocation | Delivers pending warnings and runs trusted `UserPromptSubmit` hooks (`hookdispatch UserPromptSubmit`) on the turn's first invocation. A bridge `terminate` stops the turn | `injectSteps`, or `terminationBehavior: "terminate"` with an `errorMessage` |
 | PostToolUse | Runs trusted `PostToolUse` / `PostToolUseFailure` hooks (`walls` ledger) and forwards to the bridge | `{}` |
 | Stop | Runs trusted `Stop` / `SubagentStop` gates (`strays`, `handback`, `scratch`, `walls`, `shellreaper`), then notification ("Antigravity - Done") and `boundedRepoReminder` (`sync-hook.js`) | `{decision: "continue", reason}` for a Stop gate block or queued Telegram input |
 
 A loop-guard **warning** outputs `{decision: "ask"}` on PreToolUse (never empty `{}`, which `agy`
-treats as a denial, and never `allow`, which would skip the user's permission prompt for non-door
-commands). The warning text is stashed and injected on the next PreInvocation.
+treats as a denial). The warning text is stashed and injected on the next PreInvocation.
+
+**Permission parity with Claude.** A shell call in a trusted repo is judged by the same three layers Claude
+reads, in Claude's order: `~/.claude/settings.json` (user), then `.claude/settings.json` and
+`.claude/settings.local.json` (project). Every layer's `deny` row (`Bash(<glob>)`/`PowerShell(<glob>)`)
+refuses the command when it matches the command or any segment of it (`PERMISSIONS-DENY`). A bare `Bash`
+or `PowerShell` allow admits every command the guards passed, compound or not, exactly as Claude does.
+Otherwise only a sanctioned `Bash(<door>)` row admits a single simple command. The agy decision `allow`
+also covers a call agy would run outside its terminal sandbox, so a seat whose user allows the shell is
+never prompted for git or a forge door, the same as under Claude. A machine whose user layer does not
+allow the shell keeps `ask` for every non-door command.
 
 Only top-level interactive **main sessions** (`isAgyMainSession`: `is_internal !== true` in
 `conversation_metadata.json`, `presence/<id>.lock` present, not in `.gemini/antigravity-cli/worktrees/`,

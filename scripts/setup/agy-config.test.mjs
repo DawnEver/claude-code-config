@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   installAgyConfig, inspectAgyConfig, managedAgyHook, hookDefinitionId, hookScriptRef, smokeRunCommand,
-  installAgyStatusLine, AGY_DIR, AGY_SETTINGS, HOOK_NAME,
+  installAgyStatusLine, installAgyPermissions, projectAgyPermissions, AGY_DIR, AGY_SETTINGS, HOOK_NAME,
 } from './agy-config.mjs';
 import { tempDir } from '../shared/temp-dir.mjs';
 
@@ -158,4 +158,37 @@ test('statusLine: sets telemetry: true, preserves user keys, and smoke-checks wh
   assert.equal(installAgyStatusLine({ settingsFile, scriptsDir: o.scriptsDir, smoke: ok }).status, 'written');
   fs.writeFileSync(settingsFile, JSON.stringify({ theme: 'dark', statusLine: { command: '' } }));
   assert.equal(installAgyStatusLine({ settingsFile, scriptsDir: REAL_SCRIPTS }).status, 'written');
+});
+
+// Permission parity: Claude's user layer is the one source; agy gets it as command(...) rules (an allowed command
+// also runs outside agy's sandbox without a prompt). Planted controls: the user's own agy rules survive every
+// re-merge, a rule setup wrote earlier and the source dropped is removed, and no shell allow -> no blanket rule.
+test('permissions: projects Claude shell allow/deny into agy command rules, keeps the user rules', t => {
+  const o = fixture(t);
+  const settingsFile = path.join(o.home, '.gemini', 'antigravity-cli', 'settings.json');
+  const claudeSettingsFile = path.join(o.home, '.claude', 'settings.json');
+  const ledgerFile = path.join(o.agyDir, 'harness-hooks', 'permissions.json');
+  const opts = { settingsFile, claudeSettingsFile, ledgerFile };
+  fs.mkdirSync(path.dirname(claudeSettingsFile), { recursive: true });
+  fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
+  fs.writeFileSync(claudeSettingsFile, JSON.stringify({ permissions: {
+    allow: ['Bash', 'PowerShell', 'Read'], deny: ['Bash(git push --force*)', 'Bash(git reset --hard*)'] } }));
+  fs.writeFileSync(settingsFile, JSON.stringify({ theme: 'dark', permissions: { allow: ['command(npm test)'], ask: ['command(rm)'] } }));
+
+  assert.deepEqual(projectAgyPermissions({ allow: ['Bash'], deny: ['Bash(git push --force*)'] }),
+    { allow: ['command(regex:.*)'], deny: ['command(regex:^git push --force.*$)'] });
+  assert.equal(installAgyPermissions(opts).status, 'written');
+  let s = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
+  assert.equal(s.theme, 'dark');
+  assert.deepEqual(s.permissions.ask, ['command(rm)']);
+  assert.deepEqual(s.permissions.allow, ['command(npm test)', 'command(regex:.*)']);
+  assert.deepEqual(s.permissions.deny, ['command(regex:^git push --force.*$)', 'command(regex:^git reset --hard.*$)']);
+  assert.equal(installAgyPermissions(opts).status, 'unchanged');
+
+  // The source narrows to one door: the blanket rule setup wrote is removed, the user's rule stays.
+  fs.writeFileSync(claudeSettingsFile, JSON.stringify({ permissions: { allow: ['Bash(.venv/Scripts/python.exe -m dev_lab.dev.verify *)'] } }));
+  assert.equal(installAgyPermissions(opts).status, 'written');
+  s = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
+  assert.deepEqual(s.permissions.allow, ['command(npm test)', 'command(regex:^\\.venv/Scripts/python\\.exe -m dev_lab\\.dev\\.verify .*$)']);
+  assert.deepEqual(s.permissions.deny, []);
 });

@@ -83,6 +83,8 @@ function matcherAdmits(matcher, toolName) {
   catch { return String(matcher).split('|').includes(String(toolName ?? '')); }
 }
 
+const globRe = (glob) => new RegExp('^' + glob.replace(/\\/g, '/').split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$');
+
 /** Whether a single simple shell command matches a Claude `Bash(<glob>)` allow pattern. */
 export function matchesBashAllow(command, allowPatterns = []) {
   const cmd = String(command ?? '').trim();
@@ -91,15 +93,44 @@ export function matchesBashAllow(command, allowPatterns = []) {
   for (const raw of allowPatterns) {
     const m = /^Bash\(([\s\S]+)\)$/.exec(String(raw ?? '').trim());
     if (!m) continue;
-    const pat = m[1].trim().replace(/\\/g, '/');
+    const pat = m[1].trim();
     const candidates = pat.endsWith(' *') ? [pat, pat.slice(0, -2)] : [pat];
-    for (const c of candidates) {
-      const re = new RegExp('^' + c.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$');
-      if (re.test(normalized)) return true;
-    }
+    if (candidates.some((c) => globRe(c).test(normalized))) return true;
   }
   return false;
 }
+
+/** A bare tool allow (`Bash`, `PowerShell`, `Bash(*)`) admits every command of that shell tool, as Claude does. */
+export function admitsWholeShellTool(toolName, allowPatterns = []) {
+  return allowPatterns.some((raw) => {
+    const p = String(raw ?? '').trim();
+    return p === toolName || p === `${toolName}(*)`;
+  });
+}
+
+/** The first Claude `Bash(<glob>)` / `PowerShell(<glob>)` deny row matching the command or any of its segments. */
+export function matchesBashDeny(command, denyPatterns = []) {
+  const cmd = String(command ?? '').trim();
+  if (!cmd) return null;
+  const segments = [cmd, ...cmd.split(/&&|\|\||[;&|\n\r]/).map((s) => s.trim()).filter(Boolean)]
+    .map((s) => s.replace(/\\/g, '/'));
+  for (const raw of denyPatterns) {
+    const m = /^(?:Bash|PowerShell)\(([\s\S]+)\)$/.exec(String(raw ?? '').trim());
+    if (m && segments.some((s) => globRe(m[1].trim()).test(s))) return String(raw).trim();
+  }
+  return null;
+}
+
+/** Claude's permission layers in its own order: user (`~/.claude/settings.json`), project, project-local. */
+function permissionLayers(home, repoRoot) {
+  return [
+    path.join(home, '.claude', 'settings.json'),
+    path.join(repoRoot, '.claude', 'settings.json'),
+    path.join(repoRoot, '.claude', 'settings.local.json'),
+  ].map((file) => readJsonObject(file)?.permissions ?? {});
+}
+
+const listOf = (layers, key) => layers.flatMap((p) => (Array.isArray(p[key]) ? p[key] : []));
 
 function buildChildEnv(baseEnv, repoRoot, host, sessionId) {
   const env = { ...baseEnv, CLAUDE_PROJECT_DIR: repoRoot };
@@ -275,10 +306,9 @@ export function runProjectGuards(hostEvent, input = {}, {
 
   const settings = readJsonObject(path.join(repoRoot, '.claude', 'settings.json')) ?? {};
   const localSettings = readJsonObject(path.join(repoRoot, '.claude', 'settings.local.json')) ?? {};
-  const allowPatterns = [
-    ...(Array.isArray(settings.permissions?.allow) ? settings.permissions.allow : []),
-    ...(Array.isArray(localSettings.permissions?.allow) ? localSettings.permissions.allow : []),
-  ];
+  const layers = permissionLayers(home, repoRoot);
+  const allowPatterns = listOf(layers, 'allow');
+  const denyPatterns = listOf(layers, 'deny');
 
   const payload = host === 'agy'
     ? agyToCanonicalPayload(claudeEvent, input, { repoRoot, isSubagent })
@@ -336,8 +366,15 @@ export function runProjectGuards(hostEvent, input = {}, {
     collectResult(runDeclarativeShellGuard({ repoRoot, cwd, payload, payloadJson, childEnv, run }));
   }
 
+  if (claudeEvent === 'PreToolUse' && isShellTool) {
+    const deniedBy = matchesBashDeny(payload.tool_input?.command, denyPatterns);
+    if (deniedBy) denies.push(`PERMISSIONS-DENY: the Claude settings row ${deniedBy} refuses this command (or one of its segments)`);
+  }
+
+  // Claude's own semantics: a bare `Bash`/`PowerShell` allow in any layer admits every command the guards passed;
+  // otherwise only a sanctioned `Bash(<door>)` row admits one simple command.
   const allowDoor = claudeEvent === 'PreToolUse' && !denies.length && isShellTool
-    && matchesBashAllow(payload.tool_input?.command, allowPatterns);
+    && (admitsWholeShellTool(payload.tool_name, allowPatterns) || matchesBashAllow(payload.tool_input?.command, allowPatterns));
 
   return {
     ...(denies.length ? { denyReason: denies.join('\n') } : {}),
