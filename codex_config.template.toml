@@ -50,7 +50,7 @@ source_type = "git"
 source = "https://github.com/DawnEver/cc-market.git"
 
 [features]
-remote_control = true
+remote_control = false
 prevent_idle_sleep = true
 terminal_resize_reflow = true
 memories = false
