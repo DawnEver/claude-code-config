@@ -240,12 +240,14 @@ test('an untrusted repo is guarded by the installed family rows; its own permiss
 
 // A consumer's engine died as ESM under a type=module ancestor package.json, and the bridge dropped its stderr:
 // "exited 1 without a door". The wall names the cause and the door; a .cjs engine there runs.
-test('a failing family engine names its stderr cause and the door; a .cjs engine under type=module runs', t => {
+test('a family engine under type=module runs as CommonJS, .js or .cjs', t => {
   const dir = tempDir('family-esm-');
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}');
-  const body = `const fs = require('fs');let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{
-    if (String(JSON.parse(s).tool_input?.command||'').includes('git reset --hard')) process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',permissionDecision:'deny',permissionDecisionReason:'GIT-RESET: family row'}}));});`;
+  // The real engine also require()s a sibling .js (venv_resolver.js): it must load as CommonJS too.
+  fs.writeFileSync(path.join(dir, 'helper.js'), "module.exports = { row: 'GIT-RESET: family row' };");
+  const body = `const fs = require('fs');const row = require(require('path').join(__dirname, 'helper.js')).row;let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{
+    if (String(JSON.parse(s).tool_input?.command||'').includes('git reset --hard')) process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',permissionDecision:'deny',permissionDecisionReason:row}}));});`;
   const asJs = path.join(dir, 'deny-commands.js');
   const asCjs = path.join(dir, 'deny-commands.cjs');
   fs.writeFileSync(asJs, body);
@@ -257,8 +259,42 @@ test('a failing family engine names its stderr cause and the door; a .cjs engine
     conversationId: 'c1', workspacePaths: [root],
     toolCall: { name: 'run_command', args: { CommandLine: 'git reset --hard HEAD' } },
   }, { host: 'agy', trust: ['github.com/org/*'], runGit, family: () => ({ engine, rules }) });
-  const died = call(asJs).denyReason;
-  assert.match(died, /family engine exited 1: .*require is not defined/);
-  assert.match(died, /door: .*setup\.js/);
+  // A pre-rename `.js` engine (an older dev-lab pin) under cc-config's type=module package.json runs as CommonJS.
+  assert.match(call(asJs).denyReason, /GIT-RESET/);
   assert.match(call(asCjs).denyReason, /GIT-RESET/);
+});
+
+// WS5 (#1195): the bridge's own crash refused even the repair it prescribed. A broken family guard fails open to
+// exactly cc-config's repair commands, names them, and still refuses everything else.
+test('a crashing or missing family guard admits only the cc-config repair commands, naming them', t => {
+  const dir = tempDir('family-crash-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const engine = path.join(dir, 'deny-commands.cjs');
+  fs.writeFileSync(engine, "throw new ReferenceError('require is not defined in ES module scope');");
+  const rules = path.join(dir, 'rules.json');
+  fs.writeFileSync(rules, '[]');
+  const ownRoot = path.join(dir, 'claude-code-config');
+  fs.mkdirSync(ownRoot);
+  const { root, runGit } = makeRepo(t, { origin: 'git@github.com:stranger/x.git' });
+  for (const family of [() => ({ engine, rules }), () => ({ error: 'no cc-config interpreter' })]) {
+    const call = (cmd, cwd = root) => runProjectGuards('PreToolUse', {
+      session_id: 's1', cwd, tool_name: 'Bash', tool_input: { command: cmd },
+    }, { host: 'codex', trust: ['github.com/org/*'], runGit, family, ownRoot });
+    const refused = call('git status').denyReason;
+    assert.match(refused, /refused \(fail closed\)/);
+    assert.ok(refused.includes(`node "${path.join(ownRoot, 'scripts', 'setup', 'setup.js')}"`), refused);
+    assert.ok(refused.includes(`git -C "${ownRoot}" pull --ff-only`), refused);
+    for (const door of [
+      `node "${path.join(ownRoot, 'scripts', 'setup', 'setup.js')}"`,
+      `node ${path.join(ownRoot, 'scripts', 'setup', 'setup.js').replaceAll(path.sep, '/')}`,
+      `git -C "${ownRoot}" pull --ff-only`,
+    ]) assert.equal(call(door)?.denyReason, undefined, door);
+    assert.equal(call('node scripts/setup/setup.js', ownRoot)?.denyReason, undefined);
+    assert.equal(call('git pull --ff-only', ownRoot)?.denyReason, undefined);
+    // Only those, alone: elsewhere, chained, or another verb stays refused.
+    assert.ok(call('node scripts/setup/setup.js')?.denyReason);
+    assert.ok(call('git pull --ff-only')?.denyReason);
+    assert.ok(call(`node "${path.join(ownRoot, 'scripts', 'setup', 'setup.js')}" && git reset --hard`)?.denyReason);
+    assert.ok(call('git reset --hard', ownRoot)?.denyReason);
+  }
 });
