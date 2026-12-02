@@ -118,7 +118,8 @@ other hosts' dead paths forever. So the file is split by owner:
 | preamble + `[tui]`, `[plugins.*]`, `[features]`, … | human | **Tier B**, the sync payload |
 | `[model_providers.*]` between the setup-managed markers | `claude_env_settings.json` | Tier D, regenerated |
 | `[projects.*]`, `[hooks.state.*]`, `[notice]` | Codex itself | **Tier C**, machine-only |
-| `shell_environment_policy.set` provenance keys (merged into the head's table if any) | `~/.claude/machine.json` + git `user.name` | per-host only, regenerated (harness §8b) |
+| `shell_environment_policy.set` provenance keys (merged into the head's table if any) | the host declaration's machine name (else `~/.claude/machine.json`) + git `user.name` | per-host only, regenerated (harness §8b) |
+| `[features]` table, root `model`, which `[model_providers.*]` | template + `scripts/shared/harness-policy.mjs` + hosts-config `[harness]` | **rendered every setup run** (below) |
 
 `~/.codex/config.toml` is therefore **a real file composed per host**, not a symlink into
 the payload: shared head + generated providers block + this host's own state. Splitting
@@ -128,6 +129,31 @@ tracked template already declares — and 39 machine-local sections that stop tr
 that leaked in from an older host gets stripped rather than shared.
 
 See `scripts/setup/codex-config-compose.mjs`.
+
+#### Managed parts are rendered, never seeded (user ruling 2026-12-02)
+
+The payload head is seeded from the template once, so on its own it drifts: one host's live file carried
+`remote_control = true` and no `hooks` feature long after the template moved. The parts that are policy or
+per-host input are therefore **rendered into the live file on every setup run** (and every SessionStart
+self-heal), whatever the payload head says:
+
+| Managed part | Rendered from |
+| --- | --- |
+| `[features]` (whole table) | `codex_config.template.toml`'s `[features]` + `POLICY_CODEX_FEATURES` (`hooks = true`, GOAL-ENDS-BY-USER) + `remote_control`, which policy admits only as `false` |
+| root `model` | hosts-config `[harness] codex_model`, else `scripts/shared/codex-model.mjs` |
+| `[model_providers.*]` selection | hosts-config `[harness] codex_providers` (absent: every projected provider) |
+| `HARNESS_MACHINE` / committer name | the machine file's `[devhost] host`, else `~/.claude/machine.json` |
+
+Per-host inputs are owned by hosts-config (`hosts/<machine>.toml [harness]`), rendered into the machine file by
+dev-lab and read through `lab_commons.config.machine()` under cc-config's own interpreter
+(`scripts/shared/host-inputs.mjs`); a host without hosts-config (a public install) gets the repo defaults, and setup
+names where to declare them. A host declaring `remote_control = true` is an `ERR` and still renders `false`.
+
+**Drift gate.** `node scripts/setup/setup.js --check` (`make check`, part of `make verify`) renders exactly as setup
+would, writes nothing, prints the line diff a setup run would apply, and exits 1 when the live
+`~/.codex/config.toml` (every line outside the machine-local sections) or the managed groups of `~/.codex/hooks.json`
+differ from their render. Doctor FAILs `codex-config-drift` on the same comparison. A machine with no live Codex
+config (the forge) has nothing to compare and passes.
 
 ### Tier C — machine-local, never synced
 
@@ -259,7 +285,8 @@ touching the real `$HOME`.
   { src: 'models.json', dest: 'models.json', type: 'file' },   // stays repo-based (Tier D)
   ```
 - `processLinks()` resolves `link.base === 'sync' ? syncDir : sourceDir`.
-- The three "copy from template if absent" blocks target `syncDir` instead of `sourceDir`.
+- The three "copy from template if absent" blocks target `syncDir` instead of `sourceDir`. They seed the payload
+  only; the managed parts of `~/.codex/config.toml` are rendered every run (§3, "Managed parts are rendered").
 - `regenerateCodexArtifacts()` is already fully parameterized — it just receives
   `settingsPath`/`codexConfigPath` under `syncDir` and `modelsPath` under `sourceDir`.
 - New `--sync-dir <path>` flag (writes pointer, creates dir, migrates Tier B files in).

@@ -9,8 +9,9 @@ import { installCliWrappers } from './install-cli-wrappers.js';
 import { regenerateCodexArtifacts } from './inject-codex-providers.mjs';
 import { refreshProviderCache } from './provider-setup.mjs';
 import { buildOwnEnv } from './own-env.mjs';
-import { composeCodexConfigFile } from './codex-config-file.mjs';
-import { installCodexHooks } from './codex-hooks.mjs';
+import { composeCodexConfigFile, checkCodexConfigFile } from './codex-config-file.mjs';
+import { installCodexHooks, inspectCodexHooks } from './codex-hooks.mjs';
+import { readHostInputs } from '../shared/host-inputs.mjs';
 import { installAgyConfig, installAgyStatusLine, installAgyPermissions, installAgyTrustedWorkspaces, agyInstalled } from './agy-config.mjs';
 import { isMain } from '../shared/is-main.mjs';
 import { readMarketDir } from '../shared/market-dir.mjs';
@@ -508,6 +509,7 @@ export function parseSetupArgs(argv = []) {
   const idx = argv.indexOf('--sync-dir');
   const mIdx = argv.indexOf('--machine');
   return {
+    check: argv.includes('--check'),
     replace: argv.includes('--replace') || argv.includes('-r'),
     initSyncDir: argv.includes('--init-sync-dir'),
     syncDir: idx !== -1 ? argv[idx + 1] : undefined,
@@ -531,6 +533,34 @@ function applyMachineName({ machine, machineFlagPresent }) {
     console.log(`NOTE  no machine name set; commits from agents will not carry provenance - run: ${MACHINE_FIX_CMD}`);
   }
   return true;
+}
+
+/**
+ * `setup.js --check`: the drift gate. Renders this host's managed config exactly as setup would and compares
+ * it with the live files, writing nothing: ~/.codex/config.toml (every non-machine-local line) and the managed
+ * groups of ~/.codex/hooks.json. Prints the diff -- what a setup run would change -- and returns false on drift.
+ */
+export function checkHarnessConfig({ syncDir = getSyncDir(), dir = codexDir, log = console.log,
+  hostInputs = readHostInputs(), scriptsDir = path.join(claudeDir, 'scripts'), readCache } = {}) {
+  let ok = true;
+  if (hostInputs.why) log(`NOTE  host inputs - ${hostInputs.why}`);
+  const r = checkCodexConfigFile({ syncDir, codexDir: dir, envSettingsPath: path.join(syncDir, 'claude_env_settings.json'), hostInputs, ...(readCache ? { readCache } : {}) });
+  for (const why of r.refusals ?? []) { log(`FAIL  ${why}`); ok = false; }
+  if (r.status === 'agrees') log(`OK    ${r.target} agrees with its render`);
+  else if (r.status === 'absent') log(`OK    ${r.target} absent - nothing to compare (setup creates it)`);
+  else if (r.status === 'no-head') log('OK    no codex_config.toml payload - nothing to compare');
+  else if (r.status === 'drift') {
+    ok = false;
+    log(`DRIFT ${r.target} differs from its render (${r.diff.length} line(s)); setup would change:`);
+    for (const line of r.diff) log(`      ${line}`);
+  } else { ok = false; log(`FAIL  ~/.codex/config.toml - ${r.status}${r.error ? `: ${r.error.message}` : ''}`); }
+  if (r.status === 'agrees' || r.status === 'drift') { // a live Codex home: its hooks are setup's too
+    const hooks = inspectCodexHooks({ codexDir: dir, scriptsDir });
+    if (hooks.installed) log(`OK    ${path.join(dir, 'hooks.json')} managed groups agree with their render`);
+    else { ok = false; log(`DRIFT ${path.join(dir, 'hooks.json')} managed groups differ from their render (setup re-merges them)`); }
+  }
+  log(ok ? 'Check: agrees - a setup run changes no managed section' : 'Check: DRIFT - fix: node scripts/setup/setup.js');
+  return ok;
 }
 
 export function setup(options = {}) {
@@ -699,6 +729,8 @@ export function setup(options = {}) {
   // Never let a codex-config problem abort setup before a single link is created: an
   // unreadable payload (Files-On-Demand placeholder, offline cloud, EACCES) is a warning,
   // not a fatal error.
+  // Managed parts ([features], root model, provenance env, provider selection) are RENDERED every run from
+  // the template, harness-policy.mjs and this host's hosts-config declaration -- never kept by hand.
   let composed;
   try {
     composed = composeCodexConfigFile({ syncDir, envSettingsPath, codexDir });
@@ -706,6 +738,11 @@ export function setup(options = {}) {
     composed = { status: 'threw', error: err };
   }
 
+  if (composed.hostWhy) console.log(`NOTE  host inputs - ${composed.hostWhy}`);
+  for (const why of composed.refusals ?? []) {
+    console.log(`ERR   ~/.codex/config.toml — ${why}`);
+    counters.errors++;
+  }
   if (composed.status === 'written') {
     console.log(`GEN   ~/.codex/config.toml — head + ${composed.providers} provider block(s) + ${composed.localSections} machine-local section(s)${composed.changed ? '' : ' (unchanged)'}`);
     if (composed.strippedFromPayload) {
@@ -857,6 +894,8 @@ if (isMain(import.meta.url)) {
     console.error('ERROR setup must not run as root (sudo): it would leave ~/.claude.json and ~/.claude root-owned. Re-run as your user.');
     process.exitCode = 1;
   } else {
-    setup(parseSetupArgs(process.argv.slice(2)));
+    const args = parseSetupArgs(process.argv.slice(2));
+    if (args.check) { if (!checkHarnessConfig()) process.exitCode = 1; }
+    else setup(args);
   }
 }

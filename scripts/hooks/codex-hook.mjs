@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync, spawn } from 'node:child_process';
 import { isMain } from '../shared/is-main.mjs';
 import { resolveCodexHome } from '../shared/codex-home.mjs';
+import { goalEndsByUser } from '../shared/harness-policy.mjs';
 
 const SCRIPTS = fileURLToPath(new URL('../', import.meta.url));
 const homeOf = env => resolveCodexHome({ env });
@@ -108,6 +109,9 @@ export async function runCodexHook(input, deps = {}) {
     const proj = await runProject();
     if (proj?.contexts?.length) messages.push(...proj.contexts);
   } else if (event === 'PreToolUse') {
+    // GOAL-ENDS-BY-USER (scripts/shared/harness-policy.mjs): decided before any slower work.
+    const goal = goalEndsByUser(input);
+    if (goal) return goal;
     await repair(true);
     // A daemon that died mid-session would otherwise stay down until some session starts:
     // a Codex-only host would drop off the dashboard and Telegram while its sessions run on.

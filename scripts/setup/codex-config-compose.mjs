@@ -37,6 +37,7 @@ import {
 } from './inject-codex-providers.mjs';
 import { CODEX_DEFAULT_MODEL } from '../shared/codex-model.mjs';
 import { CODEX_MAX_THREADS } from '../shared/codex-agents.mjs';
+import { POLICY_CODEX_FEATURES, REMOTE_CONTROL } from '../shared/harness-policy.mjs';
 
 /**
  * Dotted table prefixes Codex writes by itself. Anything under these is machine state and
@@ -275,10 +276,12 @@ export function withShellEnvSet(head = '', vars = {}) {
 }
 
 /**
- * Build the per-host `~/.codex/config.toml`.
+ * Build the per-host `~/.codex/config.toml`. `features` (renderCodexFeatures) replaces the head's
+ * `[features]` table whole; `model` (the host's declared model) replaces its root `model`.
  */
-export function composeCodexConfig({ head = '', providersBlock = '', localSections = '' } = {}) {
-  const chunks = [withCodexAgentWidth(withCodexDefaultModel(withoutRetiredCodexRootKey(head))).trim()];
+export function composeCodexConfig({ head = '', providersBlock = '', localSections = '', features = null, model = CODEX_DEFAULT_MODEL } = {}) {
+  const projected = withCodexAgentWidth(withCodexDefaultModel(withoutRetiredCodexRootKey(head), model ?? CODEX_DEFAULT_MODEL));
+  const chunks = [(features ? withCodexFeatures(projected, features) : projected).trim()];
 
   const body = providersBlock.trim();
   if (body) chunks.push([START, body, END].join('\n'));
@@ -379,4 +382,55 @@ function scanRootKey(text, key) {
     }
   }
   return { kept, removed };
+}
+
+const FEATURES = 'features';
+
+/** The `[features]` table's line range (header .. before the next header), or null. */
+function tableRegion(lines, name) {
+  const start = lines.findIndex(l => parseHeader(l) === name);
+  if (start < 0) return null;
+  let end = lines.findIndex((l, i) => i > start && parseHeader(l) !== null);
+  if (end < 0) end = lines.length;
+  return { start, end };
+}
+
+/** `key = raw value` pairs of a table, in order (comments and blanks dropped). */
+export function tableEntries(text = '', name = FEATURES) {
+  const lines = String(text).split('\n');
+  const r = tableRegion(lines, name);
+  if (!r) return [];
+  return lines.slice(r.start + 1, r.end)
+    .map(l => /^\s*["']?([A-Za-z0-9_-]+)["']?\s*=\s*(.*?)\s*$/.exec(l))
+    .filter(Boolean).map(m => [m[1], m[2]]);
+}
+
+/**
+ * The managed `[features]` table: the template's keys in order, then policy (harness-policy.mjs) and the
+ * host's remote_control, which policy admits only as false. A host declaring anything else is reported in
+ * `refusals` and rendered false all the same.
+ * @returns {{text: string, refusals: string[]}}
+ */
+export function renderCodexFeatures({ template = '', remoteControl = null } = {}) {
+  const refusals = [];
+  if (remoteControl !== null && remoteControl !== REMOTE_CONTROL.value)
+    refusals.push(`${REMOTE_CONTROL.id}: the host declares remote_control = ${remoteControl}; every remote control is off (Telegram channel only), rendered ${REMOTE_CONTROL.value} -- fix the hosts-config [harness] row`);
+  const entries = new Map(tableEntries(template, FEATURES));
+  entries.set('remote_control', String(REMOTE_CONTROL.value));
+  for (const [k, v] of Object.entries(POLICY_CODEX_FEATURES)) entries.set(k, JSON.stringify(v));
+  return { text: [`[${FEATURES}]`, ...[...entries].map(([k, v]) => `${k} = ${v}`)].join('\n') + '\n', refusals };
+}
+
+/** Replace the text's `[features]` table with `features` (a rendered table), or append it. */
+export function withCodexFeatures(text = '', features = '') {
+  const lines = String(text).replace(/\s+$/, '').split('\n');
+  const ours = String(features).replace(/\s+$/, '').split('\n');
+  const r = tableRegion(lines, FEATURES);
+  if (r) {
+    const gap = r.end < lines.length ? [''] : [];
+    lines.splice(r.start, r.end - r.start, ...ours, ...gap);
+  } else {
+    lines.push('', ...ours);
+  }
+  return lines.join('\n').replace(/^\n+/, '') + '\n';
 }

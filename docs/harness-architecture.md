@@ -111,12 +111,33 @@ reminders (computed by its tooling, e.g. lab-commons) reach the human only throu
 own turns, which the bridge already mirrors and the notification hook already announces;
 cc-config adds no notifier, no contract file and no per-repo command registry for them.
 
+Official remotes are **off** (user ruling): every Claude Code and Codex remote control is disabled and the Telegram
+channel is the only remote surface. Codex's `[features] remote_control` is rendered `false` on every host from
+hosts-config `[harness] remote_control` (policy `REMOTE-CONTROL-OFF`, `scripts/shared/harness-policy.mjs`; see
+`sync-architecture.md` §3, "Managed parts are rendered").
+
 ## 7. Permissions
 
 - By default approvals stay in the local TUI or the host's official remote. Telegram
   relays text and status.
 - Approving from Telegram is opt-in per machine, restricted to an allowlist of Telegram
   user IDs. Anything else is dropped, not queued.
+
+## 7a. Harness policies
+
+Each policy is stated once, as data, in `scripts/shared/harness-policy.mjs`; setup renders what a host needs from it
+into the live config and the host hook enforces it from the same object.
+
+- **GOAL-ENDS-BY-USER** (user ruling 2026-12-02): only the user pauses or blocks a goal. Codex's goal tools
+  (`get_goal`, `create_goal`, `update_goal`; `update_goal.status` in {complete, blocked, paused}) take the generic
+  PreToolUse path, so the setup-managed PreToolUse handler (`scripts/hooks/codex-hook.mjs`, wired in `~/.codex/hooks.json`)
+  denies `update_goal` with status `blocked` or `paused` -- `hookSpecificOutput.permissionDecision = "deny"` with a
+  reason that names the policy and its door (arm a monitor/await and keep the goal active; if truly stuck, ask the user)
+  -- and allows `complete`. Setup renders `[features] hooks = true` so Codex runs the hook at all. Claude Code is
+  not covered: the user accepts its goal behaviour.
+- **REMOTE-CONTROL-OFF**: §4.
+
+User-level policy only: a repo's own guards (e.g. dev-lab's) reach Codex through the project-guard bridge, not here.
 
 ## 8. Agent <-> agent
 
@@ -166,7 +187,8 @@ No bot accounts: they multiply credentials and lose layer 1. Instead:
     (`~/.codex/app-server-control/`) started by anything — desktop app, VS Code,
     remote-control, an earlier session — whose env a launcher cannot reach. So setup
     writes the values into the per-host composed `~/.codex/config.toml` as
-    `[shell_environment_policy.set]` (`codexShellEnv()`, merged into a head-side table if
+    `[shell_environment_policy.set]` (`codexShellEnv()` for the machine name hosts-config declares, else
+    `machine.json`; merged into a head-side table if
     the shared head has one; never in the shared payload). Every Codex command tags,
     however Codex was started; a static file cannot see the caller's shell, so a user-set
     committer name is **not** preserved in Codex sessions. `codex-launcher.mjs` injects

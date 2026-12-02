@@ -152,3 +152,27 @@ test('PreToolUse revives a dead bridge daemon before the guard, failing open', a
   assert.deepEqual(calls, ['revive', 'guard']);
   assert.match(out.systemMessage, /spawn failed/);
 });
+
+test('GOAL-ENDS-BY-USER: update_goal paused/blocked is denied with the exact shape, complete is allowed', async () => {
+  const { GOAL_ENDS_BY_USER } = await import('../shared/harness-policy.mjs');
+  const quiet = { receipt: () => {}, guard: () => null, projectHooks: null, revive: () => {} };
+  for (const status of ['paused', 'blocked']) {
+    const out = await runCodexHook({ hook_event_name: 'PreToolUse', tool_name: 'update_goal', tool_input: { status } }, quiet);
+    assert.deepEqual(out, { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny',
+      permissionDecisionReason: 'GOAL-ENDS-BY-USER: only the user pauses or blocks a goal. If you are waiting on '
+        + 'background work or a notification, arm a monitor/await and keep the goal active; if truly stuck, ask the user.' } });
+    assert.equal(out.hookSpecificOutput.permissionDecisionReason, GOAL_ENDS_BY_USER.reason);
+  }
+  const done = await runCodexHook({ hook_event_name: 'PreToolUse', tool_name: 'update_goal', tool_input: { status: 'complete' } }, quiet);
+  assert.equal(done.hookSpecificOutput?.permissionDecision, undefined);
+  const other = await runCodexHook({ hook_event_name: 'PreToolUse', tool_name: 'shell', tool_input: { status: 'paused' } }, quiet);
+  assert.equal(other.hookSpecificOutput?.permissionDecision, undefined);
+});
+
+test('GOAL-ENDS-BY-USER denies before any repair or guard work runs', async () => {
+  const calls = [];
+  const out = await dispatchCodexHook({ hook_event_name: 'PreToolUse', tool_name: 'update_goal', tool_input: { status: 'paused' } },
+    { receipt: () => {}, repair: () => calls.push('repair'), guard: () => calls.push('guard'), revive: () => calls.push('revive'), projectHooks: null });
+  assert.equal(out.hookSpecificOutput.permissionDecision, 'deny');
+  assert.deepEqual(calls, []);
+});
