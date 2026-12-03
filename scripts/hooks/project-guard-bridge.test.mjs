@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { OWN_ROOT } from '../shared/own-python.mjs';
 import {
   findProjectRootWithClaudeSettings,
   runProjectGuards,
@@ -165,6 +167,29 @@ test('trusted repositories enforce deny-commands (fail closed when missing), hoo
     toolCall: { name: 'run_command', args: { CommandLine: 'git status' } },
   }, { host: 'agy', trust, runGit });
   assert.match(closed.denyReason, /fail closed/);
+  const bridgeFile = fileURLToPath(new URL('./project-guard-bridge.mjs', import.meta.url));
+  assert.ok(closed.denyReason.includes(`bridge: ${bridgeFile}`), closed.denyReason);
+  assert.match(closed.denyReason, /repair: node .*agent_guard --install/);
+  assert.doesNotMatch(closed.denyReason, /stale/);
+  // An engine present yet refused (rules gone, or an older copied bridge): name the stale wiring and its door.
+  fs.writeFileSync(path.join(root, '.claude', 'hooks', 'deny-commands.js'), engineCode);
+  fs.renameSync(path.join(root, '.claude', 'hooks', 'deny-rules.json'), path.join(root, '.claude', 'hooks', 'deny-rules.off'));
+  const stale = runProjectGuards('PreToolUse', {
+    conversationId: 'c1',
+    workspacePaths: [root],
+    toolCall: { name: 'run_command', args: { CommandLine: 'git status' } },
+  }, { host: 'agy', trust, runGit }).denyReason;
+  assert.ok(stale.includes(`bridge: ${bridgeFile}`), stale);
+  assert.ok(stale.includes(path.join(root, '.claude', 'hooks', 'deny-commands.js')), stale);
+  assert.ok(stale.includes(path.join(OWN_ROOT, 'scripts', 'setup', 'setup.js')), stale);
+  assert.match(stale, /agent_guard --install/);
+  fs.renameSync(path.join(root, '.claude', 'hooks', 'deny-rules.off'), path.join(root, '.claude', 'hooks', 'deny-rules.json'));
+  // Control: with the engine and rules present, admission is unchanged.
+  assert.equal(runProjectGuards('PreToolUse', {
+    conversationId: 'c1',
+    workspacePaths: [root],
+    toolCall: { name: 'run_command', args: { CommandLine: 'git status' } },
+  }, { host: 'agy', trust, runGit })?.denyReason, undefined);
   const repair = runProjectGuards('PreToolUse', {
     conversationId: 'c1',
     workspacePaths: [root],
@@ -282,6 +307,7 @@ test('a crashing or missing family guard admits only the cc-config repair comman
     }, { host: 'codex', trust: ['github.com/org/*'], runGit, family, ownRoot });
     const refused = call('git status').denyReason;
     assert.match(refused, /refused \(fail closed\)/);
+    assert.ok(refused.includes(`bridge: ${fileURLToPath(new URL('./project-guard-bridge.mjs', import.meta.url))}`), refused);
     assert.ok(refused.includes(`node "${path.join(ownRoot, 'scripts', 'setup', 'setup.js')}"`), refused);
     assert.ok(refused.includes(`git -C "${ownRoot}" pull --ff-only`), refused);
     for (const door of [
