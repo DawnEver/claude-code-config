@@ -21,7 +21,7 @@ const chat = (text) => JSON.stringify({ type: 'user', message: { role: 'user', c
 const lines = (...l) => l.join('\n') + '\n';
 
 test('the most recent /goal setting is the active goal, from either record shape', () => {
-  assert.equal(activeGoal(lines(goalParts('old goal', 'Goal set: old goal'), chat('hi'), goalSystem('第一性原理 "quoted" goal'), chat('go'))), '第一性原理 "quoted" goal');
+  assert.equal(activeGoal(lines(goalParts('old goal', 'Goal set: old goal'), chat('hi'), goalSystem('第一 "quoted" goal'), chat('go'))), '第一 "quoted" goal');
   assert.equal(activeGoal(lines(goalSystem('a'), goalParts('b', 'Goal set: b'))), 'b');
 });
 
