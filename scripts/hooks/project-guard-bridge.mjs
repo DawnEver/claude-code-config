@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { isTrustedRepo } from '../runtime/repo-automode.mjs';
 import { agyToCanonicalPayload, stripAgyPromptEnvelope } from '../shared/agy-payload.mjs';
 import { ownPython, OWN_ROOT } from '../shared/own-python.mjs';
@@ -123,6 +124,10 @@ export function engineFailure(what, r, door) {
   return `agent-guard: ${what} exited ${r.status ?? r.error?.code ?? 1}: ${cause} -- refused (fail closed); door: ${door}`;
 }
 
+/** This bridge's own file: a fail-closed refusal names it, so a stale copied bridge in the hook wiring is visible. */
+const BRIDGE_FILE = fileURLToPath(import.meta.url);
+const withBridge = text => `${text}; bridge: ${BRIDGE_FILE}`;
+
 /** Resolve whichever hook script extension (`.cjs` after dev-lab ESM migration, `.js` on older pins) the repo ships. */
 function resolveHookScript(repoRoot, stem) {
   for (const ext of ['.cjs', '.js']) {
@@ -141,7 +146,11 @@ function runDeclarativeShellGuard({ repoRoot, cwd, payload, payloadJson, childEn
   const rules = path.join(repoRoot, '.claude', 'hooks', 'deny-rules.json');
   const repair = `node "${launcher}" -m dev_lab.dev.agent_guard --install`;
   if (!fs.existsSync(engine) || !fs.existsSync(rules)) {
-    return { code: 2, stdout: '', stderr: `agent-guard: no engine at ${engine} or no rules at ${rules} -- refused (fail closed); repair: ${repair}` };
+    const present = ['.cjs', '.js'].map(ext => path.join(repoRoot, '.claude', 'hooks', `deny-commands${ext}`)).filter(p => fs.existsSync(p));
+    const stale = present.length
+      ? `; the lane has ${present.join(' and ')} yet this bridge refused: the hook wiring may run a stale copied bridge -- re-run this repo's Codex/Claude hook setup (node "${path.join(OWN_ROOT, 'scripts', 'setup', 'setup.js')}") so the wiring points at ${OWN_ROOT}`
+      : '';
+    return { code: 2, stdout: '', stderr: withBridge(`agent-guard: no engine at ${engine} or no rules at ${rules} -- refused (fail closed); repair: ${repair}${stale}`) };
   }
   // deny-commands gives internal Python sub-judges (liverun, shelllife, clone-check) 15 s; give the outer
   // engine at least 20 s so its structured refusal/admission wins over an opaque outer ETIMEDOUT.
@@ -149,7 +158,7 @@ function runDeclarativeShellGuard({ repoRoot, cwd, payload, payloadJson, childEn
   const r = run(process.execPath, engineArgv(engine, rules), { cwd, input: payloadJson, encoding: 'utf8', timeout: effectiveTimeout, env: childEnv, windowsHide: true });
   if (r.status === 2) return { code: 2, stdout: r.stdout || '', stderr: r.stderr || '' };
   if (r.error || r.status !== 0) {
-    return { code: 2, stdout: '', stderr: engineFailure('the engine', r, `re-run agent_guard install from the current kit: ${repair}`) };
+    return { code: 2, stdout: '', stderr: withBridge(engineFailure('the engine', r, `re-run agent_guard install from the current kit: ${repair}`)) };
   }
   return { code: 0, stdout: r.stdout || '', stderr: r.stderr || '' };
 }
@@ -228,7 +237,7 @@ export function isCcConfigRepair(command, cwd, ownRoot = OWN_ROOT) {
 }
 
 const brokenFamily = (cause, ownRoot) =>
-  `${cause} -- refused (fail closed); only its repair is admitted, each command alone: ${ccConfigRepairDoors(ownRoot).join('  then  ')}`;
+  withBridge(`${cause} -- refused (fail closed); only its repair is admitted, each command alone: ${ccConfigRepairDoors(ownRoot).join('  then  ')}`);
 
 /**
  * The family deny engine and rows from the dev-lab cc-config's own environment pins (D99; own-python.mjs): one source,
