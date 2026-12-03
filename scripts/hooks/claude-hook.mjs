@@ -47,6 +47,8 @@ export const STEPS = {
     { script: 'hooks/setup-check-hook.js', budgetMs: 2000 },
     { script: 'setup/doctor.js', args: ['--hook'], budgetMs: 1500 },
     { script: 'bridge/ensure.mjs', budgetMs: 10000, background: true },
+    // After a compaction, the session's /goal returns as additionalContext (read from its transcript).
+    { script: 'hooks/compact-goal-hook.js', budgetMs: 1000, concurrent: true, match: { field: 'source', pattern: 'compact' } },
   ],
   Notification: [
     { script: 'hooks/notify-hook.js', budgetMs: 3000 },
