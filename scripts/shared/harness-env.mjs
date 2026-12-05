@@ -9,16 +9,31 @@
 
 import { spawnSync } from 'child_process';
 import { ownPython } from './own-python.mjs';
+import { buildOwnEnv } from '../setup/own-env.mjs';
 
 const ENV_DOOR = "build this checkout's environment with `node scripts/setup/setup.js`";
 const READ = "import importlib.resources as r; print(r.files('dev_lab.dev').joinpath('native_session.json').read_text(encoding='utf-8'))";
 let cached = null;
 
-/** `{agent: [primary, ...auxiliary]}` from dev-lab's native_session.json. Throws naming the door. */
-export function identityNames({ python = ownPython(), run = spawnSync } = {}) {
+/**
+ * `{agent: [primary, ...auxiliary]}` from dev-lab's native_session.json. Throws naming the door.
+ *
+ * A MISSING interpreter (ENOENT) is rebuilt once through `buildOwnEnv`, said on stderr, then read again: endpoint
+ * protection has removed a venv's python.exe again and again (dev-lab #1288, #1295), and every ccc start then died
+ * on this line until a person ran setup by hand.
+ */
+export function identityNames({ python = ownPython(), run = spawnSync, rebuild = buildOwnEnv, say = (l) => process.stderr.write(`${l}
+`) } = {}) {
   const injected = run !== spawnSync;
   if (cached && !injected) return cached;
-  const r = run(python, ['-c', READ], { encoding: 'utf8', windowsHide: true });
+  let r = run(python, ['-c', READ], { encoding: 'utf8', windowsHide: true });
+  if (r.error?.code === 'ENOENT') {
+    say(`[ccc] ${python} is missing (endpoint protection removes it); rebuilding this checkout's environment once ...`);
+    const built = rebuild();
+    if (built.error) throw new Error(`cannot read dev_lab.dev.native_session's table: ${python} is missing and the rebuild failed (${built.error}): ${ENV_DOOR}`);
+    say('[ccc] environment rebuilt');
+    r = run(python, ['-c', READ], { encoding: 'utf8', windowsHide: true });
+  }
   if (r.error || r.status !== 0) {
     const why = r.error ? (r.error.code || r.error.message) : ((r.stderr || '').trim().split('\n').slice(-1)[0] || 'no stderr');
     throw new Error(`cannot read dev_lab.dev.native_session's table under ${python} (${why}): ${ENV_DOOR}`);
