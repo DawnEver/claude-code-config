@@ -178,11 +178,27 @@ function parseConfigSummary(c) {
       dashboardError: text(f.dashboardError, 200) } };
 }
 
+const MAX_LANDING = 50;
+const REPO_NAME = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
+
+/**
+ * A host's landing part (scripts/bridge/landing.mjs: the door's report schema 1, as last read):
+ * {at, repos: [{name, open, oldest_s, blocker, red_since, rules}]}, or null. Counts, one-line texts
+ * and a time only; a malformed repo is dropped.
+ */
+function parseLanding(l) {
+  if (!l || typeof l !== 'object' || !epoch(l.at) || !Array.isArray(l.repos)) return null;
+  return { at: l.at, repos: l.repos.slice(0, MAX_LANDING).filter((r) => typeof r?.name === 'string' && REPO_NAME.test(r.name)).map((r) => ({
+    name: r.name, open: Number.isSafeInteger(r.open) && r.open >= 0 ? r.open : 0, oldest_s: num(r.oldest_s, 0, 1e10),
+    blocker: text(r.blocker, 200), red_since: iso(r.red_since),
+    rules: (Array.isArray(r.rules) ? r.rules : []).map((x) => text(x, 200)).filter(Boolean).slice(0, 10) })) };
+}
+
 const hours = (v) => (Number.isFinite(v) && v >= 0 && v <= 1e10 ? Math.round(v) : null);
 
 /**
  * An alert the host raised itself (scripts/bridge/daemon.mjs): a failed turn, or an HPC budget
- * running out (scripts/bridge/hpc.mjs budgetAlert). The gateway sends it as the dashboard bot
+ * running out (scripts/bridge/hpc.mjs budgetAlert), or a landing condition (scripts/bridge/landing.mjs). The gateway sends it as the dashboard bot
  * (registry.mjs). `id` makes a push re-sent after a lost reply alert once; a link is built here
  * from the Topic, like a session's, never taken from the host as a URL.
  */
@@ -196,6 +212,15 @@ function parseAlert(a) {
     return grant && spent !== null && committed !== null && total > 0 && window !== null
       ? { id, kind: a.kind, grant, spent, committed, total, window, until, projected } : null;
   }
+  if (id && a.kind === 'landing-red') {
+    const repo = typeof a.repo === 'string' && REPO_NAME.test(a.repo) ? a.repo : null;
+    const since = iso(a.since);
+    return repo && since ? { id, kind: a.kind, repo, since, blocker: text(a.blocker, 200) } : null;
+  }
+  if (id && a.kind === 'landing-rule') {
+    const repo = typeof a.repo === 'string' && REPO_NAME.test(a.repo) ? a.repo : null;
+    return repo && text(a.rule, 200) ? { id, kind: a.kind, repo, rule: text(a.rule, 200) } : null;
+  }
   if (!id || a.kind !== 'turn-failed' || !AGENTS.includes(a.agent)) return null;
   const t = a.topic;
   return { id, kind: a.kind, agent: a.agent, project: text(a.project), session: text(a.session, 200), error: text(a.error, 1000) ?? 'unknown',
@@ -205,7 +230,7 @@ function parseAlert(a) {
 const CHANGE_ID = /^[a-f0-9]{16,32}$/;
 const parseResult = (r) => (r && CHANGE_ID.test(r.id) ? { id: r.id, ok: r.ok === true, error: r.ok === true ? null : text(r.error, 200) ?? 'failed' } : null);
 
-/** A host's POST body -> {bootAt, seq, sessions, accounts, forges, resources, config, configResults, alerts} or null. Unknown session entries are dropped, not fatal. */
+/** A host's POST body -> {bootAt, seq, sessions, accounts, forges, resources, config, configResults, landing, alerts} or null. Unknown session entries are dropped, not fatal. */
 export function parseHostPush(body) {
   if (!body || body.schemaVersion !== SCHEMA_VERSION || !Array.isArray(body.sessions)) return null;
   if (!Number.isSafeInteger(body.bootAt) || body.bootAt < 1 || !Number.isSafeInteger(body.seq) || body.seq < 1) return null;
@@ -217,6 +242,7 @@ export function parseHostPush(body) {
   }
   const accounts = (Array.isArray(body.accounts) ? body.accounts : []).slice(0, MAX_ACCOUNTS).map(parseAccount).filter(Boolean);
   return { bootAt: body.bootAt, seq: body.seq, sessions, accounts, forges: parseForges(body.forges), resources: parseResources(body.resources), config: parseConfigSummary(body.config),
+    landing: parseLanding(body.landing),
     configResults: (Array.isArray(body.configResults) ? body.configResults : []).slice(0, 20).map(parseResult).filter(Boolean),
     alerts: (Array.isArray(body.alerts) ? body.alerts : []).slice(0, 20).map(parseAlert).filter(Boolean) };
 }

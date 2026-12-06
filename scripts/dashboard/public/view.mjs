@@ -3,7 +3,7 @@
 // the view adds is freshness: a session of an offline host reads `Stale`, never its last state.
 // The page answers, in order: does anything need me, what is running, where.
 
-import { STATUS, QUOTA_STALE_MS, TASK_KINDS, agentName, providerName, platformOrder } from './shared/vocab.mjs';
+import { STATUS, QUOTA_STALE_MS, LANDING_RED_MS, TASK_KINDS, agentName, providerName, platformOrder } from './shared/vocab.mjs';
 import { quotaView, alertKey } from './shared/quota-model.mjs';
 import { t } from './shared/i18n.mjs';
 
@@ -466,6 +466,19 @@ export function hpcView(report, now = Date.now(), tzOffsetMin = 0) {
   });
   return { unit: report.unit === 'hour' ? 'hour' : 'day', days: days.map((d) => ({ ...d, pct: (d.coreHours / max) * 100 })),
     totals: { coreHours: hpc.latest.reduce((n, g) => n + (g.read ? g.core_hours ?? 0 : 0), 0) }, grants };
+}
+
+/**
+ * The Landing panel (registry.mjs landing): one row per family repo as a host's landing door last
+ * reported it — its open PRs, the oldest one's age, the first blocker, how long its tip has been red
+ * (`redLong` past LANDING_RED_MS, the same line the alert is raised at) and its merge-blocking rules.
+ */
+export function landingView(snapshot, now = Date.now()) {
+  return (snapshot.landing ?? []).map((r) => {
+    const since = r.red_since ? Date.parse(r.red_since) : null;
+    const redMs = since === null ? null : Math.max(0, now - since);
+    return { ...r, oldestMs: r.oldest_s == null ? null : r.oldest_s * 1000, redMs, redLong: redMs !== null && redMs > LANDING_RED_MS };
+  });
 }
 
 // ── Code (per repository; read by the hosts that reach each forge, scripts/bridge/forges.mjs) ──
