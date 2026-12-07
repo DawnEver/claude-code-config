@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import path from 'path';
 import { EventEmitter } from 'events';
-import { AccountReader, accountFor, accountModels, claudeDirs, planName, readArgs, recordsQuota, runUsage, usageArgs } from './quota.mjs';
+import { AccountReader, accountFor, accountModels, claudeDirs, planName, readArgs, recordsQuota, runUsage, usageArgs, usageSpawnOptions } from './quota.mjs';
 import { parseHostPush, SCHEMA_VERSION } from '../shared/dashboard-schema.mjs';
 import { statusText } from '../hooks/agy-statusline.mjs';
 import { tempDir } from '../shared/temp-dir.mjs';
@@ -173,4 +173,21 @@ test('recordsQuota: a host without a configured dashboard records nothing', () =
 test('the agy status line names model, context and each pool', () => {
   assert.equal(statusText({ model: { display_name: 'Gemini' }, context_window: { used_percentage: 30.4 } }, { gemini: { '5h': { used: 2 }, '7d': { used: 40 } } }), 'Gemini · ctx 30% · gemini 7d 40%');
   assert.equal(statusText(null), 'agy');
+});
+
+test('usageSpawnOptions: the usage tool runs outside every checkout and takes no optional git lock', async () => {
+  const o = usageSpawnOptions({ home: '/h', env: { PATH: 'p', GIT_OPTIONAL_LOCKS: '1' } });
+  assert.deepEqual(o, { cwd: '/h', env: { PATH: 'p', GIT_OPTIONAL_LOCKS: '0' } });
+  let seen;
+  const spy = (_py, _args, opts) => {
+    seen = opts;
+    const c = new EventEmitter();
+    c.stdout = new EventEmitter(); c.stderr = new EventEmitter();
+    c.stdin = { end: () => queueMicrotask(() => c.emit('close', 0)) };
+    return c;
+  };
+  await runUsage(['read'], { python: 'py', spawnFn: spy });
+  assert.equal(seen.cwd, usageSpawnOptions().cwd, 'never the session repo it was started from');
+  assert.equal(seen.env.GIT_OPTIONAL_LOCKS, '0');
+  assert.equal(seen.timeout, 60000);
 });

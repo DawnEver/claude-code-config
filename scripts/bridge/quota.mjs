@@ -33,13 +33,20 @@ const MIN = 60000;
 export const usageArgs = (...args) => ['-m', 'ai_lab.usage', ...args];
 
 /**
+ * How the usage tool is spawned: from the home dir, never the session's checkout (a recorder left there holds the
+ * worktree's directory, and any git it reached could leave its index.lock), with optional git locks off.
+ */
+export const usageSpawnOptions = ({ home = os.homedir(), env = process.env } = {}) =>
+  ({ cwd: home, env: { ...env, GIT_OPTIONAL_LOCKS: '0' } });
+
+/**
  * Run `python -m ai_lab.usage <args>` (stdin: `input`), resolving {code, stdout, stderr}; a spawn failure is
  * code null with its cause in stderr, so the caller names it.
  */
 export function runUsage(args, { input = null, python = ownPython(), spawnFn = spawn, timeoutMs = 60000 } = {}) {
   return new Promise((resolve) => {
     let child;
-    try { child = spawnFn(python, usageArgs(...args), { windowsHide: true, timeout: timeoutMs }); } catch (e) { resolve({ code: null, stdout: '', stderr: e.message }); return; }
+    try { child = spawnFn(python, usageArgs(...args), { ...usageSpawnOptions(), windowsHide: true, timeout: timeoutMs }); } catch (e) { resolve({ code: null, stdout: '', stderr: e.message }); return; }
     const out = [], err = [];
     child.stdout?.on('data', (c) => out.push(c));
     child.stderr?.on('data', (c) => err.push(c));
