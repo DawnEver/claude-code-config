@@ -52,7 +52,7 @@ const nonNegative = (v, dflt) => (typeof v === 'number' && v >= 0 ? v : dflt);
 
 /**
  * The configured API balance accounts (`bridge.balances: [{provider, label?, keyUsername?}]`, never a key), valid
- * ones only: ai-lab reads each (`python -m ai_lab.usage read --balance`, docs/dashboard.md "Accounts").
+ * ones only: ai-lab reads each (the quota tool forwards `read --balance` to `python -m ai_lab.usage`, docs/dashboard.md "Quota").
  */
 export function balanceEntries(raw) {
   return (Array.isArray(raw) ? raw : []).filter((e) => typeof e?.provider === 'string')

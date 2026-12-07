@@ -1,10 +1,11 @@
 // scripts/bridge/quota.mjs — this machine's accounts for the dashboard (docs/dashboard.md "Accounts", "Quota").
 // Every account record -- each harness's quota windows (trend and forecast included) and each API balance -- is
-// read by ai-lab's one usage tool, `python -m ai_lab.usage` (ai_lab/usage), under cc-config's own interpreter
-// (own-python.mjs); nothing here reads a provider or writes a series. What stays here is cc-config's own:
+// read by the one quota tool, `node scripts/usage/quota/cli.mjs` (scripts/usage/quota/), in its own child so a read
+// (and ai-lab's balance read under it) never blocks the daemon; nothing here reads a provider or writes a series.
+// What stays here:
 //   - which local Claude config dirs exist (the base dir and each seat dir, scripts/shared/seats.mjs) and which
 //     seat each holds, with its problems (expected seats: `seats` of claude_env_settings.json, re-read every read);
-//   - feeding ai-lab what only this daemon sees: each Codex home's app-server `account/rateLimits` snapshot
+//   - feeding the quota tool what only this daemon sees: each Codex home's app-server `account/rateLimits` snapshot
 //     (`record codex`), and agy's zero-token `/quota` probe every 10 min (`probe agy`);
 //   - the community extra-reset APIs (extra-resets.mjs), and the dashboard account model.
 // Rendering, pace and countdowns belong to the reader (scripts/dashboard/public/view.mjs).
@@ -15,7 +16,7 @@ import path from 'path';
 import { spawn } from 'child_process';
 import { readBridgeConfig } from './context.mjs';
 import { fetchExtraResets } from './extra-resets.mjs';
-import { ownPython } from '../shared/own-python.mjs';
+import { CLI as QUOTA_CLI } from '../usage/quota/cli.mjs';
 import { QUOTA_STALE_MS } from '../dashboard/public/shared/vocab.mjs';
 import { baseDir, holds, orgOk, readSeats, sameText, seatDir, seatsFor } from '../shared/seats.mjs';
 
@@ -29,17 +30,17 @@ export function recordsQuota(paths) {
 
 const MIN = 60000;
 
-/** The ai-lab usage tool's argv after the interpreter. */
-export const usageArgs = (...args) => ['-m', 'ai_lab.usage', ...args];
+/** The quota tool's argv after node. */
+export const usageArgs = (...args) => [QUOTA_CLI, ...args];
 
 /**
- * Run `python -m ai_lab.usage <args>` (stdin: `input`), resolving {code, stdout, stderr}; a spawn failure is
+ * Run `node scripts/usage/quota/cli.mjs <args>` (stdin: `input`), resolving {code, stdout, stderr}; a spawn failure is
  * code null with its cause in stderr, so the caller names it.
  */
-export function runUsage(args, { input = null, python = ownPython(), spawnFn = spawn, timeoutMs = 60000 } = {}) {
+export function runUsage(args, { input = null, node = process.execPath, spawnFn = spawn, timeoutMs = 60000 } = {}) {
   return new Promise((resolve) => {
     let child;
-    try { child = spawnFn(python, usageArgs(...args), { windowsHide: true, timeout: timeoutMs }); } catch (e) { resolve({ code: null, stdout: '', stderr: e.message }); return; }
+    try { child = spawnFn(node, usageArgs(...args), { windowsHide: true, timeout: timeoutMs }); } catch (e) { resolve({ code: null, stdout: '', stderr: e.message }); return; }
     const out = [], err = [];
     child.stdout?.on('data', (c) => out.push(c));
     child.stderr?.on('data', (c) => err.push(c));
@@ -62,7 +63,7 @@ export function readArgs({ machine, dirs = [], balances = [] }) {
     ...balances.flatMap((e) => ['--balance', [e.provider, e.label ?? '', e.keyUsername ?? ''].join(':').replace(/:+$/, '')])];
 }
 
-/** An ai-lab wall ({cause, door}) as one line. */
+/** A quota-tool or ai-lab wall ({cause, door}) as one line. */
 const problemText = (p) => (p ? `${p.cause}; ${p.door}` : null);
 
 // Codex plan ids and Claude seat tiers are wire ids; show the name each is sold under.
@@ -111,8 +112,8 @@ function claudeGroups(dirs, seats, machine) {
 }
 
 /**
- * This machine's accounts as data (scripts/shared/dashboard-schema.mjs) from ai-lab's records: every account
- * with quota data or a seat problem, and every configured balance. `key` (ai-lab's) lets the dashboard merge
+ * This machine's accounts as data (scripts/shared/dashboard-schema.mjs) from the quota tool's records: every account
+ * with quota data or a seat problem, and every configured balance. `key` (the quota tool's) lets the dashboard merge
  * one account reported by several hosts. Times are epoch ms. `codex`: each Codex home ({home, label, account,
  * resetCredits}): its label (null for the base home) becomes an alias of its account, so a session finds it by
  * its home as a Claude session finds its seat; two homes on one login merge into one account.
@@ -180,10 +181,10 @@ export function accountFor(session, accounts) {
 
 /**
  * Reads this machine's accounts for the dashboard push. `read()` is synchronous (the push runs every few
- * seconds) and returns the model of the last records; in the background it reads ai-lab's records every
+ * seconds) and returns the model of the last records; in the background it reads the quota tool's records every
  * `readEveryMs` (with the balances, a network read, every `balanceEveryMs`), records each new Codex home
  * snapshot, runs agy's probe every `agyEveryMs` and the extra-reset APIs every `extraEveryMs`. A failed
- * ai-lab call is logged with its cause and the last records stand.
+ * quota-tool call is logged with its cause and the last records stand.
  * `codex()`: each Codex home's {home, label, quota: {limits, at, resetCredits}, account} (codex-adapter.mjs CodexHomes).
  */
 export class AccountReader {
@@ -206,10 +207,10 @@ export class AccountReader {
     this.pending[name] = job().catch((e) => this.log(`usage ${name}: ${e.message}`)).finally(() => { this.pending[name] = null; });
   }
 
-  /** One ai-lab usage call; its stdout, or an error naming the verb, its exit and its last line. */
+  /** One quota-tool call; its stdout, or an error naming the verb, its exit and its last line. */
   async call(args, input = null) {
     const r = await this.usage(args, { input });
-    if (r.code !== 0) throw new Error(`python -m ai_lab.usage ${args.slice(0, 2).join(' ')} exited ${r.code}: ${(r.stderr || r.stdout).trim().split('\n').at(-1)?.slice(0, 200) ?? ''}`);
+    if (r.code !== 0) throw new Error(`quota ${args.slice(0, 2).join(' ')} exited ${r.code}: ${(r.stderr || r.stdout).trim().split('\n').at(-1)?.slice(0, 200) ?? ''}`);
     return r.stdout;
   }
 
@@ -222,7 +223,7 @@ export class AccountReader {
       this.call(['record', 'codex', '--dir', home], JSON.stringify({ account, rateLimits: cx.limits })).catch((e) => this.log(`usage record: ${e.message}`));
     }
     this.#due('extra', this.extraEveryMs, async () => { this.extra = await this.extraResets(); });
-    // The probe's failure is recorded by ai-lab and shown on the agy accounts; a nonzero exit is not an error here.
+    // The probe's failure is recorded by the quota tool and shown on the agy accounts; a nonzero exit is not an error here.
     this.#due('agy', this.agyEveryMs, () => this.usage(['probe', 'agy']));
     this.#due('read', this.readEveryMs, async () => {
       const withBalances = this.balances.length > 0 && this.now() - this.last.balance >= this.balanceEveryMs;

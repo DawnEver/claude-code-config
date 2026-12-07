@@ -227,18 +227,21 @@ another host, is ignored. Declare it on the one host whose logins reach the clus
 
 ## Quota
 
-Every account's reading comes from ONE tool, ai-lab's `python -m ai_lab.usage` (ai-lab owns the providers
-and their auth), run under cc-config's own interpreter (`scripts/shared/own-python.mjs`): one adapter per
-harness and provider, one series format and store, one record per account (quota windows with use, reset,
-trend cells and forecast; balances per currency; or an error naming its cause and its door). cc-config only
-feeds it what a harness hands cc-config, and renders:
+Every account's reading comes from ONE tool, `node scripts/usage/quota/cli.mjs` (`read`, `record`, `probe`;
+`scripts/usage/quota/`): one adapter per harness, one series format and one store (`~/.claude/bridge/quota`,
+machine-local), one record per account (quota windows with use, reset, trend cells and forecast; balances per
+currency; or an error naming its cause and its door). API balances are ai-lab's (it owns the providers and their
+keys): `read --balance` forwards each entry to `python -m ai_lab.usage read --balance` under cc-config's own
+interpreter (`scripts/shared/own-python.mjs`), and where agy is installed is ai-lab's `ai_lab.agents.locate`. Its
+acceptance reference is ai-lab's former implementation (`scripts/usage/quota/fixtures/python-reference.json`).
+The tool is fed what a harness hands cc-config:
 
-- **Claude**: `scripts/hooks/hud-hook.js` pipes each statusLine payload to `record claude --dir <config dir>`
-  (a detached child: the line never waits); the account is the dir's `.claude.json` login.
+- **Claude**: `scripts/hooks/hud-hook.js` records each statusLine payload in place (`record claude --dir <config
+  dir>`); the account is the dir's `.claude.json` login.
 - **Codex**: the bridge pipes each new app-server `account/rateLimits` snapshot of a home to
   `record codex --dir <home>`.
-- **Antigravity**: `scripts/hooks/agy-statusline.mjs` (agy `settings.json` `statusLine.command`) pipes its
-  payload to `record agy --json` and prints the pools it reads; the bridge runs `probe agy` (agy's zero-token
+- **Antigravity**: `scripts/hooks/agy-statusline.mjs` (agy `settings.json` `statusLine.command`) records its
+  payload in place (`record agy`) and prints the pools it reads; the bridge runs `probe agy` (agy's zero-token
   `-p /quota`) every 10 min. Each pool is its own account, `agy:<email>|<pool>`; a session spends the freshest.
   A probe that cannot run is a problem on every agy account, so a stale reading names its cause.
 - Recording happens only on a host with a configured dashboard (`recordsQuota`), the one reader of the series.
@@ -334,7 +337,7 @@ every 15 min in the background (`AccountReader`, `read --balance provider[:label
 (`keyUsername` defaults to ai-lab's `session` task key). A configured entry never vanishes: what stops a read
 (the provider not in ai-lab's catalogue, no key on this host, an HTTP error) is the account's error, naming its
 cause and its door; the registry never lets a host's error replace another host's reading. A provider is one
-reader in ai-lab's `BALANCE_READERS` (`ai_lab/usage/balances.py`): DeepSeek (`/user/balance`, per currency),
+reader in ai-lab's `BALANCE_READERS` (`ai_lab.usage.balances`): DeepSeek (`/user/balance`, per currency),
 OpenRouter (`/api/v1/credits`, bought minus spent, USD), Kimi (`/v1/users/me/balance`, CNY on `.cn`, USD on
 `.ai`). Every other catalogue provider (Anthropic and OpenAI: spend only, through an Admin key; Gemini, Qwen,
 GLM, ...) reads as `unsupported: <provider> exposes no balance API to an API key`.

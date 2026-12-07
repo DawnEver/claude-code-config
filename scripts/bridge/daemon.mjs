@@ -1013,7 +1013,7 @@ export async function main() {
   if (config.dashboardError) log(`dashboard: off (${config.dashboardError})`);
   if (config.hpcError) log(`hpc: off (${config.hpcError})`);
   if (config.dashboard) {
-    // Subscriptions and API balances alike, as ai-lab's usage tool reads them (quota.mjs).
+    // Subscriptions and API balances alike, as the quota tool reads them (quota.mjs, scripts/usage/quota).
     const accounts = new AccountReader({ machine, log, codex: () => codex.accounts(), balances: config.balances });
     // The code forges this host can reach (Code tab): its own tokens, read every few minutes.
     const forges = new ForgeReader({ sources: config.forges, log, cursorFile: path.join(BRIDGE_RUNTIME_DIR, `forge-history-${homeKey}.json`) });

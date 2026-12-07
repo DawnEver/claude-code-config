@@ -1,0 +1,1143 @@
+{
+ "about": "Recorded from ai-lab `python -m ai_lab.usage` (record_payload, then read_records at three times) when the tool moved here; the acceptance reference for scripts/usage/quota. Paths are under <root>.",
+ "steps": [
+  {
+   "source": "claude",
+   "payload": {
+    "rate_limits": {
+     "five_hour": {
+      "used_percentage": 5,
+      "resets_at": 1790010800.0
+     },
+     "seven_day": {
+      "used_percentage": 1.0,
+      "resets_at": 1790324000.0
+     }
+    }
+   },
+   "now": 1790000000000,
+   "path": "h/.claude-team",
+   "got": {
+    "5h": {
+     "used": 5.0,
+     "resetsAt": 1790010800000.0,
+     "windowMs": 18000000
+    },
+    "7d": {
+     "used": 1.0,
+     "resetsAt": 1790324000000.0,
+     "windowMs": 604800000
+    }
+   }
+  },
+  {
+   "source": "codex",
+   "payload": {
+    "account": {
+     "email": "C@example.com",
+     "plan": "plus"
+    },
+    "rateLimits": {
+     "primary": {
+      "usedPercent": 2.5,
+      "resetsAt": 1790014400.0,
+      "windowDurationMins": 300
+     },
+     "secondary": {
+      "usedPercent": 3,
+      "resetsAt": 1790360000.0,
+      "windowDurationMins": 10080
+     }
+    }
+   },
+   "now": 1790000000000,
+   "path": "h/codex-home",
+   "got": {
+    "5h": {
+     "used": 2.5,
+     "resetsAt": 1790014400000.0,
+     "windowMs": 18000000
+    },
+    "7d": {
+     "used": 3.0,
+     "resetsAt": 1790360000000.0,
+     "windowMs": 604800000
+    }
+   }
+  },
+  {
+   "source": "agy",
+   "payload": {
+    "quota": {
+     "gemini-5h": {
+      "remaining_fraction": 0.95,
+      "reset_in_seconds": 10800.0
+     },
+     "3p-weekly": {
+      "used_percentage": 1.6666666666666667,
+      "reset_time": 1790432000.0
+     }
+    }
+   },
+   "now": 1790000000000,
+   "path": null,
+   "got": {
+    "gemini": {
+     "5h": {
+      "used": 5.000000000000004,
+      "resetsAt": 1790010800000.0,
+      "windowMs": 18000000
+     }
+    },
+    "claude-gpt": {
+     "7d": {
+      "used": 1.6666666666666667,
+      "resetsAt": 1790432000000.0,
+      "windowMs": 604800000
+     }
+    }
+   }
+  },
+  {
+   "source": "claude",
+   "payload": {
+    "rate_limits": {
+     "five_hour": {
+      "used_percentage": 5,
+      "resets_at": 1790010800.0
+     },
+     "seven_day": {
+      "used_percentage": 1.0,
+      "resets_at": 1790324000.0
+     }
+    }
+   },
+   "now": 1790000030000,
+   "path": "h/.claude-team",
+   "got": {
+    "5h": {
+     "used": 5.0,
+     "resetsAt": 1790010800000.0,
+     "windowMs": 18000000
+    },
+    "7d": {
+     "used": 1.0,
+     "resetsAt": 1790324000000.0,
+     "windowMs": 604800000
+    }
+   }
+  },
+  {
+   "source": "codex",
+   "payload": {
+    "account": {
+     "email": "C@example.com",
+     "plan": "plus"
+    },
+    "rateLimits": {
+     "primary": {
+      "usedPercent": 2.5,
+      "resetsAt": 1790014400.0,
+      "windowDurationMins": 300
+     },
+     "secondary": {
+      "usedPercent": 3,
+      "resetsAt": 1790360000.0,
+      "windowDurationMins": 10080
+     }
+    }
+   },
+   "now": 1790000030000,
+   "path": "h/codex-home",
+   "got": {
+    "5h": {
+     "used": 2.5,
+     "resetsAt": 1790014400000.0,
+     "windowMs": 18000000
+    },
+    "7d": {
+     "used": 3.0,
+     "resetsAt": 1790360000000.0,
+     "windowMs": 604800000
+    }
+   }
+  },
+  {
+   "source": "agy",
+   "payload": {
+    "quota": {
+     "gemini-5h": {
+      "remaining_fraction": 0.95,
+      "reset_in_seconds": 10770.0
+     },
+     "3p-weekly": {
+      "used_percentage": 1.6666666666666667,
+      "reset_time": 1790432000.0
+     }
+    }
+   },
+   "now": 1790000030000,
+   "path": null,
+   "got": {
+    "gemini": {
+     "5h": {
+      "used": 5.000000000000004,
+      "resetsAt": 1790010800000.0,
+      "windowMs": 18000000
+     }
+    },
+    "claude-gpt": {
+     "7d": {
+      "used": 1.6666666666666667,
+      "resetsAt": 1790432000000.0,
+      "windowMs": 604800000
+     }
+    }
+   }
+  },
+  {
+   "source": "claude",
+   "payload": {
+    "rate_limits": {
+     "five_hour": {
+      "used_percentage": 12,
+      "resets_at": 1790010800.0
+     },
+     "seven_day": {
+      "used_percentage": 2.4,
+      "resets_at": 1790324000.0
+     }
+    }
+   },
+   "now": 1790001200000,
+   "path": "h/.claude-team",
+   "got": {
+    "5h": {
+     "used": 12.0,
+     "resetsAt": 1790010800000.0,
+     "windowMs": 18000000
+    },
+    "7d": {
+     "used": 2.4,
+     "resetsAt": 1790324000000.0,
+     "windowMs": 604800000
+    }
+   }
+  },
+  {
+   "source": "codex",
+   "payload": {
+    "account": {
+     "email": "C@example.com",
+     "plan": "plus"
+    },
+    "rateLimits": {
+     "primary": {
+      "usedPercent": 6.0,
+      "resetsAt": 1790014400.0,
+      "windowDurationMins": 300
+     },
+     "secondary": {
+      "usedPercent": 3,
+      "resetsAt": 1790360000.0,
+      "windowDurationMins": 10080
+     }
+    }
+   },
+   "now": 1790001200000,
+   "path": "h/codex-home",
+   "got": {
+    "5h": {
+     "used": 6.0,
+     "resetsAt": 1790014400000.0,
+     "windowMs": 18000000
+    },
+    "7d": {
+     "used": 3.0,
+     "resetsAt": 1790360000000.0,
+     "windowMs": 604800000
+    }
+   }
+  },
+  {
+   "source": "agy",
+   "payload": {
+    "quota": {
+     "gemini-5h": {
+      "remaining_fraction": 0.88,
+      "reset_in_seconds": 9600.0
+     },
+     "3p-weekly": {
+      "used_percentage": 4.0,
+      "reset_time": 1790432000.0
+     }
+    }
+   },
+   "now": 1790001200000,
+   "path": null,
+   "got": {
+    "gemini": {
+     "5h": {
+      "used": 12.0,
+      "resetsAt": 1790010800000.0,
+      "windowMs": 18000000
+     }
+    },
+    "claude-gpt": {
+     "7d": {
+      "used": 4.0,
+      "resetsAt": 1790432000000.0,
+      "windowMs": 604800000
+     }
+    }
+   }
+  },
+  {
+   "source": "claude",
+   "payload": {
+    "rate_limits": {
+     "five_hour": {
+      "used_percentage": 30,
+      "resets_at": 1790010800.0
+     },
+     "seven_day": {
+      "used_percentage": 6.0,
+      "resets_at": 1790324000.0
+     }
+    }
+   },
+   "now": 1790003600000,
+   "path": "h/.claude-team",
+   "got": {
+    "5h": {
+     "used": 30.0,
+     "resetsAt": 1790010800000.0,
+     "windowMs": 18000000
+    },
+    "7d": {
+     "used": 6.0,
+     "resetsAt": 1790324000000.0,
+     "windowMs": 604800000
+    }
+   }
+  },
+  {
+   "source": "codex",
+   "payload": {
+    "account": {
+     "email": "C@example.com",
+     "plan": "plus"
+    },
+    "rateLimits": {
+     "primary": {
+      "usedPercent": 15.0,
+      "resetsAt": 1790014400.0,
+      "windowDurationMins": 300
+     },
+     "secondary": {
+      "usedPercent": 3,
+      "resetsAt": 1790360000.0,
+      "windowDurationMins": 10080
+     }
+    }
+   },
+   "now": 1790003600000,
+   "path": "h/codex-home",
+   "got": {
+    "5h": {
+     "used": 15.0,
+     "resetsAt": 1790014400000.0,
+     "windowMs": 18000000
+    },
+    "7d": {
+     "used": 3.0,
+     "resetsAt": 1790360000000.0,
+     "windowMs": 604800000
+    }
+   }
+  },
+  {
+   "source": "agy",
+   "payload": {
+    "quota": {
+     "gemini-5h": {
+      "remaining_fraction": 0.7,
+      "reset_in_seconds": 7200.0
+     },
+     "3p-weekly": {
+      "used_percentage": 10.0,
+      "reset_time": 1790432000.0
+     }
+    }
+   },
+   "now": 1790003600000,
+   "path": null,
+   "got": {
+    "gemini": {
+     "5h": {
+      "used": 30.000000000000004,
+      "resetsAt": 1790010800000.0,
+      "windowMs": 18000000
+     }
+    },
+    "claude-gpt": {
+     "7d": {
+      "used": 10.0,
+      "resetsAt": 1790432000000.0,
+      "windowMs": 604800000
+     }
+    }
+   }
+  },
+  {
+   "source": "claude",
+   "payload": {
+    "rate_limits": {
+     "five_hour": {
+      "used_percentage": 41,
+      "resets_at": 1790010800.0
+     },
+     "seven_day": {
+      "used_percentage": 8.2,
+      "resets_at": 1790324000.0
+     }
+    }
+   },
+   "now": 1790007200000,
+   "path": "h/.claude-team",
+   "got": {
+    "5h": {
+     "used": 41.0,
+     "resetsAt": 1790010800000.0,
+     "windowMs": 18000000
+    },
+    "7d": {
+     "used": 8.2,
+     "resetsAt": 1790324000000.0,
+     "windowMs": 604800000
+    }
+   }
+  },
+  {
+   "source": "codex",
+   "payload": {
+    "account": {
+     "email": "C@example.com",
+     "plan": "plus"
+    },
+    "rateLimits": {
+     "primary": {
+      "usedPercent": 20.5,
+      "resetsAt": 1790014400.0,
+      "windowDurationMins": 300
+     },
+     "secondary": {
+      "usedPercent": 3,
+      "resetsAt": 1790360000.0,
+      "windowDurationMins": 10080
+     }
+    }
+   },
+   "now": 1790007200000,
+   "path": "h/codex-home",
+   "got": {
+    "5h": {
+     "used": 20.5,
+     "resetsAt": 1790014400000.0,
+     "windowMs": 18000000
+    },
+    "7d": {
+     "used": 3.0,
+     "resetsAt": 1790360000000.0,
+     "windowMs": 604800000
+    }
+   }
+  },
+  {
+   "source": "agy",
+   "payload": {
+    "quota": {
+     "gemini-5h": {
+      "remaining_fraction": 0.5900000000000001,
+      "reset_in_seconds": 3600.0
+     },
+     "3p-weekly": {
+      "used_percentage": 13.666666666666666,
+      "reset_time": 1790432000.0
+     }
+    }
+   },
+   "now": 1790007200000,
+   "path": null,
+   "got": {
+    "gemini": {
+     "5h": {
+      "used": 40.99999999999999,
+      "resetsAt": 1790010800000.0,
+      "windowMs": 18000000
+     }
+    },
+    "claude-gpt": {
+     "7d": {
+      "used": 13.666666666666666,
+      "resetsAt": 1790432000000.0,
+      "windowMs": 604800000
+     }
+    }
+   }
+  }
+ ],
+ "reads": {
+  "fresh": {
+   "now": 1790007260000,
+   "records": [
+    {
+     "key": "claude:a@example.com|u1",
+     "source": "claude",
+     "kind": "quota",
+     "account": {
+      "email": "A@example.com",
+      "org": "Team A",
+      "orgUuid": "u1",
+      "tier": "pro"
+     },
+     "pool": null,
+     "dirs": [
+      "<root>/h/.claude-team"
+     ],
+     "at": 1790007200000,
+     "windows": [
+      {
+       "k": "5h",
+       "used": 41.0,
+       "resetsAt": 1790010800000.0,
+       "windowMs": 18000000,
+       "cells": [
+        0.125,
+        0.125,
+        0.125,
+        0.125,
+        1.15,
+        1.35,
+        0.55,
+        0.55,
+        null,
+        null
+       ],
+       "forecast": {
+        "atReset": 52.0,
+        "eta": 1790026509090.9092,
+        "short": false
+       }
+      },
+      {
+       "k": "7d",
+       "used": 8.2,
+       "resetsAt": 1790324000000.0,
+       "windowMs": 604800000,
+       "cells": [
+        0.021538461538461538,
+        0.021538461538461538,
+        0.021538461538461538,
+        0.021538461538461538,
+        0.021538461538461538,
+        0.021538461538461538,
+        1.528153846153846,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+       ],
+       "forecast": {
+        "atReset": 61.94017094017093,
+        "eta": 1790548363890.8328,
+        "short": false
+       }
+      }
+     ],
+     "problems": [],
+     "label": "team"
+    },
+    {
+     "key": "claude:m1/gone|",
+     "source": "claude",
+     "kind": "quota",
+     "account": null,
+     "pool": null,
+     "dirs": [
+      "<root>/h/x"
+     ],
+     "at": null,
+     "windows": [],
+     "problems": [],
+     "label": "gone"
+    },
+    {
+     "key": "codex:c@example.com",
+     "source": "codex",
+     "kind": "quota",
+     "account": {
+      "email": "C@example.com",
+      "plan": "plus"
+     },
+     "pool": null,
+     "dirs": [
+      "<root>/h/codex-home"
+     ],
+     "at": 1790007200000,
+     "windows": [
+      {
+       "k": "5h",
+       "used": 20.5,
+       "resetsAt": 1790014400000.0,
+       "windowMs": 18000000,
+       "cells": [
+        0.125,
+        0.125,
+        0.575,
+        0.675,
+        0.275,
+        0.275,
+        null,
+        null,
+        null,
+        null
+       ],
+       "forecast": {
+        "atReset": 31.5,
+        "eta": 1790059236363.6365,
+        "short": false
+       }
+      },
+      {
+       "k": "7d",
+       "used": 3.0,
+       "resetsAt": 1790360000000.0,
+       "windowMs": 604800000,
+       "cells": [
+        0.07411764705882352,
+        0.07411764705882352,
+        0.07411764705882352,
+        0.07411764705882352,
+        0.07411764705882352,
+        0.059294117647058824,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+       ],
+       "forecast": {
+        "atReset": 6.602941176470589,
+        "eta": 1799505440000.0,
+        "short": false
+       }
+      }
+     ],
+     "problems": []
+    },
+    {
+     "key": "agy:g@example.com|claude-gpt",
+     "source": "agy",
+     "kind": "quota",
+     "account": {
+      "email": "g@example.com"
+     },
+     "pool": "claude-gpt",
+     "dirs": [],
+     "at": 1790007200000,
+     "windows": [
+      {
+       "k": "7d",
+       "used": 13.666666666666666,
+       "resetsAt": 1790432000000.0,
+       "windowMs": 604800000,
+       "cells": [
+        0.058333333333333334,
+        0.058333333333333334,
+        0.058333333333333334,
+        0.058333333333333334,
+        10.079999999999998,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+       ],
+       "forecast": {
+        "atReset": 135.0810185185185,
+        "eta": 1790309259842.5198,
+        "short": true
+       }
+      }
+     ],
+     "problems": [
+      {
+       "cause": "c",
+       "door": "d"
+      }
+     ]
+    },
+    {
+     "key": "agy:g@example.com|gemini",
+     "source": "agy",
+     "kind": "quota",
+     "account": {
+      "email": "g@example.com"
+     },
+     "pool": "gemini",
+     "dirs": [],
+     "at": 1790007200000,
+     "windows": [
+      {
+       "k": "5h",
+       "used": 40.99999999999999,
+       "resetsAt": 1790010800000.0,
+       "windowMs": 18000000,
+       "cells": [
+        0.1250000000000001,
+        0.1250000000000001,
+        0.1250000000000001,
+        0.1250000000000001,
+        1.1499999999999997,
+        1.3500000000000003,
+        0.5499999999999995,
+        0.5499999999999995,
+        null,
+        null
+       ],
+       "forecast": {
+        "atReset": 51.999999999999986,
+        "eta": 1790026509090.9092,
+        "short": false
+       }
+      }
+     ],
+     "problems": [
+      {
+       "cause": "c",
+       "door": "d"
+      }
+     ]
+    }
+   ]
+  },
+  "stale": {
+   "now": 1790009600000,
+   "records": [
+    {
+     "key": "claude:a@example.com|u1",
+     "source": "claude",
+     "kind": "quota",
+     "account": {
+      "email": "A@example.com",
+      "org": "Team A",
+      "orgUuid": "u1",
+      "tier": "pro"
+     },
+     "pool": null,
+     "dirs": [
+      "<root>/h/.claude-team"
+     ],
+     "at": 1790007200000,
+     "windows": [
+      {
+       "k": "5h",
+       "used": 41.0,
+       "resetsAt": 1790010800000.0,
+       "windowMs": 18000000,
+       "cells": [
+        0.125,
+        0.125,
+        0.125,
+        0.125,
+        1.15,
+        1.35,
+        0.55,
+        0.55,
+        -1,
+        -1
+       ],
+       "forecast": null
+      },
+      {
+       "k": "7d",
+       "used": 8.2,
+       "resetsAt": 1790324000000.0,
+       "windowMs": 604800000,
+       "cells": [
+        0.021538461538461538,
+        0.021538461538461538,
+        0.021538461538461538,
+        0.021538461538461538,
+        0.021538461538461538,
+        0.021538461538461538,
+        1.528153846153846,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+       ],
+       "forecast": null
+      }
+     ],
+     "problems": [],
+     "label": "team"
+    },
+    {
+     "key": "claude:m1/gone|",
+     "source": "claude",
+     "kind": "quota",
+     "account": null,
+     "pool": null,
+     "dirs": [
+      "<root>/h/x"
+     ],
+     "at": null,
+     "windows": [],
+     "problems": [],
+     "label": "gone"
+    },
+    {
+     "key": "codex:c@example.com",
+     "source": "codex",
+     "kind": "quota",
+     "account": {
+      "email": "C@example.com",
+      "plan": "plus"
+     },
+     "pool": null,
+     "dirs": [
+      "<root>/h/codex-home"
+     ],
+     "at": 1790007200000,
+     "windows": [
+      {
+       "k": "5h",
+       "used": 20.5,
+       "resetsAt": 1790014400000.0,
+       "windowMs": 18000000,
+       "cells": [
+        0.125,
+        0.125,
+        0.575,
+        0.675,
+        0.275,
+        0.275,
+        -1,
+        -1,
+        null,
+        null
+       ],
+       "forecast": null
+      },
+      {
+       "k": "7d",
+       "used": 3.0,
+       "resetsAt": 1790360000000.0,
+       "windowMs": 604800000,
+       "cells": [
+        0.07411764705882352,
+        0.07411764705882352,
+        0.07411764705882352,
+        0.07411764705882352,
+        0.07411764705882352,
+        0.059294117647058824,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+       ],
+       "forecast": null
+      }
+     ],
+     "problems": []
+    },
+    {
+     "key": "agy:g@example.com|claude-gpt",
+     "source": "agy",
+     "kind": "quota",
+     "account": {
+      "email": "g@example.com"
+     },
+     "pool": "claude-gpt",
+     "dirs": [],
+     "at": 1790007200000,
+     "windows": [
+      {
+       "k": "7d",
+       "used": 13.666666666666666,
+       "resetsAt": 1790432000000.0,
+       "windowMs": 604800000,
+       "cells": [
+        0.058333333333333334,
+        0.058333333333333334,
+        0.058333333333333334,
+        0.058333333333333334,
+        10.079999999999998,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+       ],
+       "forecast": null
+      }
+     ],
+     "problems": [
+      {
+       "cause": "c",
+       "door": "d"
+      }
+     ]
+    },
+    {
+     "key": "agy:g@example.com|gemini",
+     "source": "agy",
+     "kind": "quota",
+     "account": {
+      "email": "g@example.com"
+     },
+     "pool": "gemini",
+     "dirs": [],
+     "at": 1790007200000,
+     "windows": [
+      {
+       "k": "5h",
+       "used": 40.99999999999999,
+       "resetsAt": 1790010800000.0,
+       "windowMs": 18000000,
+       "cells": [
+        0.1250000000000001,
+        0.1250000000000001,
+        0.1250000000000001,
+        0.1250000000000001,
+        1.1499999999999997,
+        1.3500000000000003,
+        0.5499999999999995,
+        0.5499999999999995,
+        -1,
+        -1
+       ],
+       "forecast": null
+      }
+     ],
+     "problems": [
+      {
+       "cause": "c",
+       "door": "d"
+      }
+     ]
+    }
+   ]
+  },
+  "reset": {
+   "now": 1790018000000,
+   "records": [
+    {
+     "key": "claude:a@example.com|u1",
+     "source": "claude",
+     "kind": "quota",
+     "account": {
+      "email": "A@example.com",
+      "org": "Team A",
+      "orgUuid": "u1",
+      "tier": "pro"
+     },
+     "pool": null,
+     "dirs": [
+      "<root>/h/.claude-team"
+     ],
+     "at": 1790007200000,
+     "windows": [
+      {
+       "k": "5h",
+       "used": 0,
+       "resetsAt": null,
+       "windowMs": 18000000,
+       "cells": [],
+       "forecast": null
+      },
+      {
+       "k": "7d",
+       "used": 8.2,
+       "resetsAt": 1790324000000.0,
+       "windowMs": 604800000,
+       "cells": [
+        0.021538461538461538,
+        0.021538461538461538,
+        0.021538461538461538,
+        0.021538461538461538,
+        0.021538461538461538,
+        0.021538461538461538,
+        1.528153846153846,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+       ],
+       "forecast": null
+      }
+     ],
+     "problems": [],
+     "label": "team"
+    },
+    {
+     "key": "claude:m1/gone|",
+     "source": "claude",
+     "kind": "quota",
+     "account": null,
+     "pool": null,
+     "dirs": [
+      "<root>/h/x"
+     ],
+     "at": null,
+     "windows": [],
+     "problems": [],
+     "label": "gone"
+    },
+    {
+     "key": "codex:c@example.com",
+     "source": "codex",
+     "kind": "quota",
+     "account": {
+      "email": "C@example.com",
+      "plan": "plus"
+     },
+     "pool": null,
+     "dirs": [
+      "<root>/h/codex-home"
+     ],
+     "at": 1790007200000,
+     "windows": [
+      {
+       "k": "5h",
+       "used": 0,
+       "resetsAt": null,
+       "windowMs": 18000000,
+       "cells": [],
+       "forecast": null
+      },
+      {
+       "k": "7d",
+       "used": 3.0,
+       "resetsAt": 1790360000000.0,
+       "windowMs": 604800000,
+       "cells": [
+        0.07411764705882352,
+        0.07411764705882352,
+        0.07411764705882352,
+        0.07411764705882352,
+        0.07411764705882352,
+        0.059294117647058824,
+        -1,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+       ],
+       "forecast": null
+      }
+     ],
+     "problems": []
+    },
+    {
+     "key": "agy:g@example.com|claude-gpt",
+     "source": "agy",
+     "kind": "quota",
+     "account": {
+      "email": "g@example.com"
+     },
+     "pool": "claude-gpt",
+     "dirs": [],
+     "at": 1790007200000,
+     "windows": [
+      {
+       "k": "7d",
+       "used": 13.666666666666666,
+       "resetsAt": 1790432000000.0,
+       "windowMs": 604800000,
+       "cells": [
+        0.058333333333333334,
+        0.058333333333333334,
+        0.058333333333333334,
+        0.058333333333333334,
+        10.079999999999998,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+       ],
+       "forecast": null
+      }
+     ],
+     "problems": [
+      {
+       "cause": "c",
+       "door": "d"
+      }
+     ]
+    },
+    {
+     "key": "agy:g@example.com|gemini",
+     "source": "agy",
+     "kind": "quota",
+     "account": {
+      "email": "g@example.com"
+     },
+     "pool": "gemini",
+     "dirs": [],
+     "at": 1790007200000,
+     "windows": [
+      {
+       "k": "5h",
+       "used": 0,
+       "resetsAt": null,
+       "windowMs": 18000000,
+       "cells": [],
+       "forecast": null
+      }
+     ],
+     "problems": [
+      {
+       "cause": "c",
+       "door": "d"
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

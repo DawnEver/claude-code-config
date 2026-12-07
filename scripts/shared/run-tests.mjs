@@ -10,7 +10,7 @@ import { isMain } from './is-main.mjs';
 export const SUITE = [
   'skills/migrate/*.test.mjs', 'scripts/hooks/*.test.mjs', 'system-prompt/*.test.mjs', 'scripts/shared/*.test.mjs',
   'scripts/runtime/*.test.mjs', 'scripts/setup/*.test.mjs', 'scripts/bridge/*.test.mjs', 'scripts/dashboard/*.test.mjs',
-  'scripts/usage/*.test.mjs', 'scripts/settings/*.test.mjs', 'claude_plugins/session-bridge/*.test.mjs',
+  'scripts/usage/*.test.mjs', 'scripts/usage/quota/*.test.mjs', 'scripts/settings/*.test.mjs', 'claude_plugins/session-bridge/*.test.mjs',
 ];
 
 /** Run `node --test <files>` against a private temp root; return its exit status and what it left behind. */

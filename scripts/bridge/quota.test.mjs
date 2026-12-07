@@ -4,11 +4,12 @@ import fs from 'fs';
 import path from 'path';
 import { EventEmitter } from 'events';
 import { AccountReader, accountFor, accountModels, claudeDirs, planName, readArgs, recordsQuota, runUsage, usageArgs } from './quota.mjs';
+import { CLI as QUOTA_CLI } from '../usage/quota/cli.mjs';
 import { parseHostPush, SCHEMA_VERSION } from '../shared/dashboard-schema.mjs';
 import { statusText } from '../hooks/agy-statusline.mjs';
 import { tempDir } from '../shared/temp-dir.mjs';
 
-// The records ai-lab's usage tool emits (`python -m ai_lab.usage read --json`, ai_lab/usage/__main__.py).
+// The records the quota tool emits (`node scripts/usage/quota/cli.mjs read --json`, scripts/usage/quota/cli.mjs).
 const H = 3600000;
 const NOW = Date.UTC(2026, 9, 3, 12, 0);
 const HOME = path.resolve('/home/u');
@@ -28,7 +29,7 @@ test('planName shows the sold name for wire plan ids', () => {
   assert.equal(planName('edu_plus'), 'Edu Plus');
 });
 
-test('accountModels: a Claude record is the account of the seat its dir holds, windows as ai-lab computed them', () => {
+test('accountModels: a Claude record is the account of the seat its dir holds, windows as the quota tool computed them', () => {
   const [a] = models();
   assert.deepEqual([a.agent, a.email, a.detail, a.key, a.aliases], ['claude', 'a@example.com', 'Uni Team A', 'claude:a@example.com|u1', [null]]);
   assert.deepEqual(a.windows, [W5]);
@@ -109,7 +110,7 @@ test('readArgs and claudeDirs: every local Claude dir by label, every balance en
     const seats = [{ alias: 'team-b', machines: ['m1'] }, { alias: 'team-a', machines: ['m1'] }, { alias: 'other', machines: ['m2'] }];
     assert.deepEqual(claudeDirs(seats, 'm1', home), [['base', path.join(home, '.claude')], ['team-b', path.join(home, '.claude-team-b')]], 'a seat without its dir is skipped');
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
-  assert.deepEqual(usageArgs('probe', 'agy'), ['-m', 'ai_lab.usage', 'probe', 'agy']);
+  assert.deepEqual(usageArgs('probe', 'agy'), [QUOTA_CLI, 'probe', 'agy']);
 });
 
 test('runUsage: stdin in, stdout out; a spawn failure resolves with its cause', async () => {
@@ -119,12 +120,12 @@ test('runUsage: stdin in, stdout out; a spawn failure resolves with its cause', 
     c.stdin = { end: (input) => setImmediate(() => { c.stdout.emit('data', Buffer.from(out + input)); c.emit('close', code); }) };
     return c;
   };
-  assert.deepEqual(await runUsage(['read'], { input: '!', python: 'py', spawnFn: fake(0, 'ok') }), { code: 0, stdout: 'ok!', stderr: '' });
-  const failed = await runUsage(['read'], { python: 'py', spawnFn: () => { throw new Error('ENOENT py'); } });
-  assert.deepEqual(failed, { code: null, stdout: '', stderr: 'ENOENT py' });
+  assert.deepEqual(await runUsage(['read'], { input: '!', node: 'nd', spawnFn: fake(0, 'ok') }), { code: 0, stdout: 'ok!', stderr: '' });
+  const failed = await runUsage(['read'], { node: 'nd', spawnFn: () => { throw new Error('ENOENT nd'); } });
+  assert.deepEqual(failed, { code: null, stdout: '', stderr: 'ENOENT nd' });
 });
 
-test('AccountReader: reads ai-lab in the background, balances on their own interval, each new Codex snapshot recorded once', async () => {
+test('AccountReader: reads the quota tool in the background, balances on their own interval, each new Codex snapshot recorded once', async () => {
   let t = NOW;
   const calls = [];
   const usage = async (args, { input } = {}) => {
@@ -137,7 +138,7 @@ test('AccountReader: reads ai-lab in the background, balances on their own inter
   const r = new AccountReader({ machine: 'm1', home: HOME, now: () => t, usage, seats: () => SEATS, dirs: () => [['base', BASE]], readEveryMs: 1000,
     balances: [{ provider: 'deepseek', label: null }], extraResets: async () => null,
     codex: () => [{ home: '/c', label: null, quota: cx, account: { email: 'c@example.com' } }] });
-  assert.deepEqual(r.read(), [], 'the first read does not wait for ai-lab');
+  assert.deepEqual(r.read(), [], 'the first read does not wait for the quota tool');
   await new Promise((done) => setTimeout(done, 5));
   assert.deepEqual(r.read().map((a) => a.key).sort(), ['api:deepseek:default', 'claude:a@example.com|u1']);
   t += 2000;
@@ -149,13 +150,13 @@ test('AccountReader: reads ai-lab in the background, balances on their own inter
   assert.equal(calls.filter(([v]) => v === 'probe agy').length, 1);
 });
 
-test('AccountReader: a failing ai-lab call is logged with its verb and cause; the last records stand', async () => {
+test('AccountReader: a failing quota-tool call is logged with its verb and cause; the last records stand', async () => {
   const logs = [];
-  const r = new AccountReader({ machine: 'm1', usage: async () => ({ code: 1, stdout: '', stderr: "No module named 'ai_lab.usage.__main__'" }),
+  const r = new AccountReader({ machine: 'm1', usage: async () => ({ code: 1, stdout: '', stderr: 'Cannot find module cli.mjs' }),
     log: (m) => logs.push(m), seats: () => SEATS, dirs: () => [], extraResets: async () => null });
   r.read();
   await new Promise((done) => setTimeout(done, 5));
-  assert.ok(logs.some((m) => /usage read: python -m ai_lab\.usage read --json exited 1: No module named/.test(m)), logs.join('\n'));
+  assert.ok(logs.some((m) => /usage read: quota read --json exited 1: Cannot find module/.test(m)), logs.join('\n'));
 });
 
 test('recordsQuota: a host without a configured dashboard records nothing', () => {

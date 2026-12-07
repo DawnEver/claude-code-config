@@ -14,9 +14,9 @@ import { fileURLToPath } from 'url';
 import { claudeTranscript, codexTranscript, agyTranscript } from './transcripts.mjs';
 import { gitContext, repoNameFromUrl } from '../bridge/context.mjs';
 import { aliasOf, baseDir } from '../shared/seats.mjs';
-import { spawnSync } from 'child_process';
-import { readArgs, usageArgs } from '../bridge/quota.mjs';
-import { ownPython } from '../shared/own-python.mjs';
+import { readRecords } from './quota/cli.mjs';
+import { defaultStore } from './quota/store.mjs';
+import { QUOTA_STALE_MS } from '../dashboard/public/shared/vocab.mjs';
 import { readAgyCwds } from '../bridge/agy-adapter.mjs';
 import { codexHomes as recordedCodexHomes, codexHomeKey, codexHomeLabel, codexHomesFile } from '../shared/codex-home.mjs';
 import { localModelTest } from '../shared/local-only.mjs';
@@ -60,12 +60,12 @@ async function* walk(dir, depth, only = null) {
 }
 
 /**
- * ai-lab's account records for `dirs` ([label, dir] Claude config dirs) and agy's login (`python -m ai_lab.usage
- * read`): the one place an account's key is spelled. [] when the tool cannot run, so a turn's account is unknown.
+ * The quota tool's account records for `dirs` ([label, dir] Claude config dirs) and agy's login (quota/cli.mjs
+ * readRecords): the one place an account's key is spelled. [] when the store cannot be read, so a turn's account is
+ * unknown.
  */
-export function readUsageRecords({ machine, dirs, agyDir, python = ownPython(), run = spawnSync }) {
-  const r = run(python, usageArgs(...readArgs({ machine, dirs }), '--agy-dir', agyDir), { encoding: 'utf8', timeout: 60000, windowsHide: true });
-  try { return JSON.parse(r.stdout).records ?? []; } catch { return []; }
+export function readUsageRecords({ machine, dirs, agyDir, store = defaultStore(), now = Date.now() }) {
+  try { return readRecords(store, { now, machine, claudeDirs: dirs, agyDir, staleMs: QUOTA_STALE_MS }); } catch { return []; }
 }
 
 /**
