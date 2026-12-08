@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   aiLabVersionOnDisk, readProviderCache, writeProviderCache, SETUP_REMEDY,
@@ -57,6 +57,24 @@ test('the installed version is read from the venv dist-info', () => {
   const lab = fakeAiLab({ version: '1.2.3' });
   assert.equal(aiLabVersionOnDisk(lab.python), '1.2.3');
   assert.equal(aiLabVersionOnDisk(join(lab.dir, 'other', 'bin', 'python')), null);
+});
+
+test('a venv that borrows its packages through a .pth reads ai-lab where the .pth points', () => {
+  // dev_lab.dev.dep publishes a venv whose site-packages holds only zz_borrowed_env.pth naming another env's
+  // site-packages with the same content key; Python follows it, so the cache check must too.
+  const lab = fakeAiLab({ version: '1.2.3' });
+  const site = join(lab.dir, 'borrower', 'Lib', 'site-packages');
+  mkdirSync(site, { recursive: true });
+  const borrowed = join(lab.dir, 'venv', 'Lib', 'site-packages');
+  const borrower = join(lab.dir, 'borrower', 'Scripts', 'python.exe');
+  // dep's real form: an executed line whose addsitedir argument is a Python string with escaped backslashes.
+  writeFileSync(join(site, 'zz_borrowed_env.pth'), `import site; site.addsitedir('${borrowed.replaceAll('\\', '\\\\')}')\n`);
+  assert.equal(aiLabVersionOnDisk(borrower), '1.2.3');
+  // A plain path line, the other form Python's site module adds.
+  writeFileSync(join(site, 'zz_borrowed_env.pth'), `${borrowed}\n`);
+  assert.equal(aiLabVersionOnDisk(borrower), '1.2.3');
+  writeFileSync(join(site, 'zz_borrowed_env.pth'), 'import sys\n# a comment\n');
+  assert.equal(aiLabVersionOnDisk(join(lab.dir, 'borrower', 'Scripts', 'python.exe')), null);
 });
 
 test('setup writes the cache from ai_lab.providers --json under the given interpreter', () => {
