@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { identityNames, ownIdentityEnv } from './harness-env.mjs';
 
 const TABLE = { harnesses: [
@@ -33,6 +36,30 @@ test('an agent the table does not declare is refused by name', () => {
 test('an unreadable table names its door', () => {
   assert.throws(() => identityNames({ run: () => ({ status: 1, stderr: 'No module named dev_lab' }) }),
     /dev_lab\.dev\.native_session.*No module named dev_lab.*node scripts\/setup\/setup\.js/);
+});
+
+function fakeVenv(withBase) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ccc-venv-'));
+  const home = path.join(root, 'cpython-3.14.10');
+  fs.mkdirSync(home);
+  if (withBase) fs.writeFileSync(path.join(home, 'python.exe'), '');
+  fs.mkdirSync(path.join(root, '.venv', 'Scripts'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.venv', 'pyvenv.cfg'), `home = ${home}\nversion_info = 3.14.10\n`);
+  return { root, python: path.join(root, '.venv', 'Scripts', 'python.exe') };
+}
+const TRAMPOLINE = { status: 1, stderr: 'uv trampoline failed to spawn Python child process: entity not found (os error 2)' };
+
+test('a venv whose base python is gone names the reinstall door, not setup.js', () => {
+  const { root, python } = fakeVenv(false);
+  assert.throws(() => identityNames({ python, run: () => TRAMPOLINE }), (e) =>
+    /base interpreter .* is missing \(removed or quarantined\)/.test(e.message) &&
+    e.message.includes('uv python install 3.14.10 --reinstall') &&
+    e.message.includes(`venvfollow --root ${root.replace(/\\/g, '/')}`) && !e.message.includes('setup.js'));
+});
+
+test('planted control: a present base keeps the setup.js door', () => {
+  const { python } = fakeVenv(true);
+  assert.throws(() => identityNames({ python, run: () => TRAMPOLINE }), /node scripts\/setup\/setup\.js/);
 });
 
 const ONE_TABLE = JSON.stringify({ harnesses: [{ agent: "claude", primary: "CLAUDE_CODE_SESSION_ID", auxiliary: [] }] });
