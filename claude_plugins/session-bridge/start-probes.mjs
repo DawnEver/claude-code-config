@@ -3,11 +3,12 @@
 import { parentPort, workerData } from 'worker_threads';
 import { readChannelDeclaration } from '../../scripts/shared/channel-declaration.mjs';
 import { readProcessTable } from '../../scripts/shared/process-tree.mjs';
+import { readRelayDir } from './consent-relay.mjs';
 
 // `declarationOnly`: the re-read after a failed door (server.mjs rereadInWorker) needs no process table.
 const declaration = readChannelDeclaration();
 if (workerData?.declarationOnly) parentPort.postMessage({ declaration });
 else {
   const { table, error } = readProcessTable();
-  parentPort.postMessage({ declaration, table: [...table], tableError: error });
+  parentPort.postMessage({ declaration, table: [...table], tableError: error, relay: readRelayDir() });
 }
