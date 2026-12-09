@@ -501,6 +501,27 @@ test('handoff: a fork shares history but writes no continued-in, so it keeps its
   orig.destroy(); fork.destroy();
 }));
 
+test('a user /fork is its own session with its own Topic; a subagent hook stay in their session and open none', async () => {
+  const r = await rig();
+  try {
+    const parent = await r.open();
+    await r.rpc(parent, 'register', { sessionId: 'p', cwd: '/repo', claudePid: 70 });
+    // A subagent (the Agent tool, a `fork` agent too) runs inside its session's claude process:
+    // no channel of its own, its hooks name that process.
+    assert.deepEqual((await r.hook({ sessionId: 'p', claudePid: 70, kind: 'activity', state: 'running',
+      task: { op: 'start', id: 'agent-1', kind: 'agent', label: 'fork: side work' } })).result, { ok: true, routed: true });
+    assert.deepEqual(r.events.filter(([k]) => k === 'up').map(([, e]) => e.id), ['p'], 'a subagent opens no Topic');
+    // A user /fork is a new claude process: its channel registers under the fork's own id.
+    const fork = await r.open();
+    await r.rpc(fork, 'register', { sessionId: 'f', cwd: '/repo', claudePid: 71, inbound: false });
+    await r.hook({ sessionId: 'f', claudePid: 71, kind: 'prompt', text: 'fork work' });
+    assert.deepEqual(r.events.filter(([k]) => k === 'up').map(([, e]) => e.id), ['p', 'f'], 'the fork is up as its own session');
+    assert.deepEqual(r.events.filter(([k]) => k === 'prompt').map(([, e]) => [e.id, e.text]), [['f', 'fork work']]);
+    parent.destroy(); fork.destroy();
+    await new Promise((res) => setTimeout(res, 50));
+  } finally { await r.a.close(); }
+});
+
 test('handoff: the relaunch registering moves the session; the stale channel gets no inbound and cannot re-register', () => handoff(async ({ r, moves, transcript, continued, inbox }) => {
   const ty = transcript('y');
   const old = await r.open();

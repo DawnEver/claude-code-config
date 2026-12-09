@@ -44,6 +44,7 @@ import { TopicCache } from './topic-cache.mjs';
 import { AccountReader, accountFor } from './quota.mjs';
 import { ForgeReader } from './forges.mjs';
 import { HpcReader } from './hpc.mjs';
+import { LandingReader } from './landing.mjs';
 import { healSyncLinks } from '../setup/check-links.js';
 import { DashboardPush } from './dashboard-push.mjs';
 import { ResourceReader } from './resources.mjs';
@@ -1012,6 +1013,7 @@ export async function main() {
   }, 60000).unref();
   if (config.dashboardError) log(`dashboard: off (${config.dashboardError})`);
   if (config.hpcError) log(`hpc: off (${config.hpcError})`);
+  if (config.landingError) log(`landing: off (${config.landingError})`);
   if (config.dashboard) {
     // Subscriptions and API balances alike, as ai-lab's usage tool reads them (quota.mjs).
     const accounts = new AccountReader({ machine, log, codex: () => codex.accounts(), balances: config.balances });
@@ -1026,6 +1028,8 @@ export async function main() {
     // HPC usage, on a host whose local settings declare the read door (docs/dashboard.md "HPC"); its alerts ride the push.
     let push = null;
     const hpc = config.hpc ? new HpcReader({ ...config.hpc, log, stateFile: path.join(BRIDGE_RUNTIME_DIR, `hpc-state-${homeKey}.json`), raise: (a) => push?.raise(a) }) : null;
+    // The family repos' landing health, on a host whose local settings declare the read door (docs/dashboard.md "Landing"); its alerts ride the push.
+    const landing = config.landing ? new LandingReader({ ...config.landing, log, stateFile: path.join(BRIDGE_RUNTIME_DIR, `landing-state-${homeKey}.json`), raise: (a) => push?.raise(a) }) : null;
     // The usage store (docs/usage.md): the transcripts' turns, each quota window, hourly load.
     const usage = new UsagePush({ url: config.dashboard.url, hostToken: config.dashboard.hostToken, machine, log, accounts: () => lastAccounts, history: () => forges.takeHistory(),
       hpc: () => hpc?.take() ?? null,
@@ -1035,12 +1039,13 @@ export async function main() {
       sessions: (list) => bridge.dashboardSessions().map(({ observationOnly, ...s }) => ({ ...s, account: observationOnly ? null : accountFor(s, list) })),
       // Subscriptions and API balances alike: one list of the accounts this host can read.
       accounts: () => (lastAccounts = accounts.read()), forges,
-      resources: () => { const r = (lastResources = resources.read()); usage.sample(r); return r; }, onConfigChanges });
+      resources: () => { const r = (lastResources = resources.read()); usage.sample(r); return r; }, landing: () => landing?.view() ?? null, onConfigChanges });
     // Alerts for the human (a failed turn) go to the dashboard bot's chat, by the gateway.
     bridge.onAlert = (a) => push.raise(a);
     push.start();
     usage.start();
     hpc?.start();
+    landing?.start();
   }
   const sweep = (orphans) => (config.deleteClosedAfterHours > 0 ? bridge.sweepClosedTopics({ orphans }).catch((e) => log(`sweep: ${e.message}`)) : null);
   if (telegram) {

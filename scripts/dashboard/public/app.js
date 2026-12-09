@@ -3,7 +3,7 @@
 // anything but display (the user's language). All data is rendered with textContent, never as HTML.
 // Every word shown comes from shared/i18n.mjs.
 
-import { GROUPS, accountSessions, codeView, ago, applyFilters, countdown, displayStatus, filterOptions, tabs, accountName, verdictText, accountIndex, accountTag, hostsView, timeTicks, configView, configLabel, CONFIG_GROUPS, groupSessions, resetText, windowLabel, emailName, bestAccounts, amount, formatTime, sessionLabel, chatTime, unreadBadge, topicTarget, replyTime, sessionsOf, resourceView, agentName, usageView, hpcView, tokenText, hoursText, statusLabel, taskView, taskLines, searchAll, SEARCH_MAX, sessionAccountLabel, unreadState, readMark, unreadMark, unreadCount, syncSeen, nextUnread } from './view.mjs';
+import { GROUPS, accountSessions, codeView, landingView, ago, applyFilters, countdown, displayStatus, filterOptions, tabs, accountName, verdictText, accountIndex, accountTag, hostsView, timeTicks, configView, configLabel, CONFIG_GROUPS, groupSessions, resetText, windowLabel, emailName, bestAccounts, amount, formatTime, sessionLabel, chatTime, unreadBadge, topicTarget, replyTime, sessionsOf, resourceView, agentName, usageView, hpcView, tokenText, hoursText, statusLabel, taskView, taskLines, searchAll, SEARCH_MAX, sessionAccountLabel, unreadState, readMark, unreadMark, unreadCount, syncSeen, nextUnread } from './view.mjs';
 import { t, defaultLang, LANGS } from './shared/i18n.mjs';
 import { USAGE_FILTER_MAX, platformName, providerName } from './shared/vocab.mjs';
 import { demoMasker } from './demo.mjs';
@@ -37,8 +37,11 @@ const agoText = (ms) => ago(new Date(ms).toISOString(), Date.now(), lang);
 // The open tab survives a reopen: a #quota / #code link opens that tab; otherwise the last
 // one used; sessions the first time.
 const TABS = ['sessions', 'quota', 'usage', 'code', 'config'];
+// A panel link (#landing, an alert's button) opens the tab holding it, scrolled to it.
+const PANELS = { landing: 'code' };
 const hashTab = location.hash.slice(1);
-let tab = [hashTab, store.get('dashboard.tab')].find((x) => TABS.includes(x)) ?? 'sessions';
+let panelPending = PANELS[hashTab] ? hashTab : null;
+let tab = [PANELS[hashTab] ?? hashTab, store.get('dashboard.tab')].find((x) => TABS.includes(x)) ?? 'sessions';
 // Demo mode (Config › Developer, or `?demo`): the live data with every identity masked in this
 // browser, for showing the dashboard to others. A setting of this device only: nothing reaches the gateway.
 if (params.has('demo')) store.set('dashboard.demo', '1');
@@ -1333,6 +1336,8 @@ function renderCode() {
   const box = $('code-view');
   box.replaceChildren();
   box.append(rangePicker(CODE_RANGES, codeDays, (d) => { codeDays = d; store.set('dashboard.codeDays', String(d)); render(); }));
+  const landing = landingPanel();
+  if (landing) box.append(...landing);
   if (!(snapshot.repos ?? []).length) { box.append(el('div', 'qrows empty', tr('code.none'))); return; }
   const v = codeView(snapshot, codeDays, Date.now(), codeRepos);
   // Needs attention is shown only on a device that asked for it (Config › Code).
@@ -1353,6 +1358,23 @@ function renderCode() {
     note.addEventListener('click', () => showTab('config'));
     box.append(note);
   }
+}
+
+/** The Landing panel (docs/dashboard.md "Landing"): one row per family repo, or null when no host reads it. */
+function landingPanel() {
+  const rows = landingView(snapshot, Date.now());
+  if (!rows.length) return null;
+  const list = el('div', 'cards columns');
+  for (const r of rows) {
+    const meta = [tr('landing.open', { n: r.open }), r.oldestMs !== null && tr('landing.oldest', { age: hoursText(r.oldestMs) }),
+      r.redMs !== null && tr('landing.red', { age: hoursText(r.redMs) }), r.blocker ?? (r.redMs === null && tr('landing.clear')), ...r.rules,
+      tr('landing.read', { age: agoText(r.at), host: r.host })];
+    list.append(codeItem(r.redLong || r.rules.length ? 'failure' : r.redMs !== null ? 'pending' : 'success', r.name, meta, null));
+  }
+  const head = el('div', 'section-h', tr('landing.title'));
+  head.id = 'landing';
+  if (panelPending === 'landing') { panelPending = null; requestAnimationFrame(() => head.scrollIntoView()); }
+  return [head, list];
 }
 
 function renderTabs() {

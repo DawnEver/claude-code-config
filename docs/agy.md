@@ -12,7 +12,7 @@ setup never creates another host's home.
 | `skills/<name>` | one link per skill | `skills/<name>` (`discoverSkillLinks()`, shared with Codex) |
 | `hooks.json` | **merged** | named hook `cc-config`, which runs `scripts/hooks/agy-hook.mjs` |
 | `plugins.json` | **merged** | one `entries` item for the cc-market checkout, with `include_only` set |
-| `~/.gemini/antigravity-cli/settings.json` | **merged** | `statusLine` (`telemetry: true`) -> `scripts/hooks/agy-statusline.mjs`; written only when unset or already ours |
+| `~/.gemini/antigravity-cli/settings.json` | **merged** | `statusLine` (`telemetry: true`) -> `scripts/hooks/agy-statusline.mjs`; written only when unset or already ours. `permissions.allow`/`deny`: Claude's shell rows projected as `command(...)` rules (`installAgyPermissions`, re-projected by setup, SessionStart and PreInvocation; user entries stay, previous projection ledgered in `harness-hooks/permissions.json`) |
 | `~/.gemini/antigravity-cli/settings.json` `trustedWorkspaces` | **added to** | every checkout the machine file `[repos]` declares that exists here (`installAgyTrustedWorkspaces`); user entries stay |
 
 Like Codex, `agy` has no Claude channel protocol, so setup installs no `session-bridge` MCP server in
@@ -71,7 +71,7 @@ lives in `scripts/shared/agy-payload.mjs`.
 
 For repositories whose `origin` matches `~/.claude/trusted-origins` (`isTrustedRepo`),
 `scripts/hooks/project-guard-bridge.mjs` projects both `agy` and `codex` events onto the
-repository's canonical `.claude/settings*.json` hooks (`deny-commands.js` + `deny-rules.json`
+repository's canonical `.claude/settings*.json` hooks (`deny-commands.cjs` + `deny-rules.json`
 fail-closed, `dev_lab.dev.hookdispatch <Event>`) and `permissions.allow` `Bash(...)` doors —
 achieving zero per-repo configuration duplication while refusing to execute hooks from untrusted
 external clones.
@@ -79,13 +79,17 @@ external clones.
 | Event | Does | Output |
 |---|---|---|
 | SessionStart | Detached: `syncBeforeLaunch` + `ensureDaemon`. Inline: `checkLinks`, `doctor --hook`, the checkout's `.claude/rules` (`claudeRulesText`), plus trusted `.claude/settings.json` `SessionStart` hooks | `injectSteps` system message listing warnings/FAILs/context |
-| PreToolUse `*` (timeout 660 s) | `guardCall(..., {host: 'agy'})`, then trusted project guards via `project-guard-bridge.mjs`, then the bridge (up to 600 s in Telegram-started turns), then Claude's `permissions` rows (`policyDecision`) and the project `Bash(...)` doors | `{decision: "deny", reason}`, bridge `{decision, reason}`, `{decision: "allow"}` for an allow row or door, else `{decision: "ask"}` |
+| PreToolUse `*` (timeout 660 s) | `guardCall(..., {host: 'agy'})`, then trusted project guards via `project-guard-bridge.mjs`, then Claude's `permissions` rows (`policyDecision`), then the bridge (up to 600 s in Telegram-started turns), then project `Bash(...)` doors; emits `permissionOverrides` for unsandboxed shell calls | `{decision: "deny", reason}`, bridge `{decision, reason}`, `{decision: "allow", permissionOverrides?}` for an allow row or door, else `{decision: "ask"}` |
 | PreInvocation | Delivers pending warnings and runs trusted `UserPromptSubmit` hooks (`hookdispatch UserPromptSubmit`) on the turn's first invocation. A bridge `terminate` stops the turn | `injectSteps`, or `terminationBehavior: "terminate"` with an `errorMessage` |
 | PostToolUse | Runs trusted `PostToolUse` / `PostToolUseFailure` hooks (`walls` ledger) and forwards to the bridge | `{}` |
 | Stop | Runs trusted `Stop` / `SubagentStop` gates (`strays`, `handback`, `scratch`, `walls`, `shellreaper`), then notification ("Antigravity - Done") and `boundedRepoReminder` (`sync-hook.js`) | `{decision: "continue", reason}` for a Stop gate block or queued Telegram input |
 
 A loop-guard **warning** outputs `{decision: "ask"}` on PreToolUse (never empty `{}`, which `agy`
 treats as a denial, and never `allow` on its own: only Claude's allow rows or a door grant that). The warning text is stashed and injected on the next PreInvocation.
+
+When a shell command runs outside Antigravity's terminal sandbox (`BypassSandbox: true`, e.g. git writes or forge network doors), a hook `decision: "allow"` alone is supplemented by two native mechanisms:
+1. Dynamic `permissionOverrides: ["command(...)"]` emitted by `PreToolUse` on allowed `run_command` calls (`agy` `hooks.md` §1).
+2. Persistent `permissions.allow` / `deny` `command(...)` rules projected from `~/.claude/settings.json` into `~/.gemini/antigravity-cli/settings.json` (`installAgyPermissions`, checked by `doctor` `agy-permissions`), which `agy` applies both inside and outside the terminal sandbox without prompting.
 
 Only top-level interactive **main sessions** (`isAgyMainSession`: `is_internal !== true` in
 `conversation_metadata.json`, `presence/<id>.lock` present, not in `.gemini/antigravity-cli/worktrees/`,

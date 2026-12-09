@@ -27,6 +27,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { isMain } from '../shared/is-main.mjs';
+import { HOOK_DEADLINE_MS, armDeadline } from '../shared/hook-deadline.mjs';
 
 const SCRIPTS = fileURLToPath(new URL('../', import.meta.url));
 
@@ -46,6 +47,8 @@ export const STEPS = {
     { script: 'hooks/setup-check-hook.js', budgetMs: 2000 },
     { script: 'setup/doctor.js', args: ['--hook'], budgetMs: 1500 },
     { script: 'bridge/ensure.mjs', budgetMs: 10000, background: true },
+    // After a compaction, the session's /goal returns as additionalContext (read from its transcript).
+    { script: 'hooks/compact-goal-hook.js', budgetMs: 1000, concurrent: true, match: { field: 'source', pattern: 'compact' } },
   ],
   Notification: [
     { script: 'hooks/notify-hook.js', budgetMs: 3000 },
@@ -217,6 +220,10 @@ async function main() {
   const event = argOf('--event');
   const lane = argOf('--lane') ?? 'foreground';
   if (!STEPS[event]) { process.stderr.write(`[claude-hook] unknown event ${event}; known: ${Object.keys(STEPS).join(', ')}\n`); return; }
+  // Its own deadline, so an abandoned entry never lingers (hook-deadline.mjs): the foreground one below the harness
+  // timeout, the detached lane past the budgets of every step it may run.
+  armDeadline(`claude-hook --event ${event} --lane ${lane}`,
+    lane === 'foreground' ? HOOK_DEADLINE_MS : wallBudgetMs(STEPS[event].filter((s) => s.background)) + HOOK_DEADLINE_MS);
   let raw = '';
   for await (const chunk of process.stdin) raw += chunk;
   let payload = {};

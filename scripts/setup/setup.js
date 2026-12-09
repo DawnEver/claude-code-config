@@ -11,7 +11,7 @@ import { refreshProviderCache } from './provider-setup.mjs';
 import { buildOwnEnv } from './own-env.mjs';
 import { composeCodexConfigFile } from './codex-config-file.mjs';
 import { installCodexHooks } from './codex-hooks.mjs';
-import { installAgyConfig, installAgyStatusLine, installAgyTrustedWorkspaces, agyInstalled } from './agy-config.mjs';
+import { installAgyConfig, installAgyStatusLine, installAgyPermissions, installAgyTrustedWorkspaces, agyInstalled } from './agy-config.mjs';
 import { isMain } from '../shared/is-main.mjs';
 import { readMarketDir } from '../shared/market-dir.mjs';
 import { readMachineRepos } from '../shared/machine-repos.mjs';
@@ -799,6 +799,10 @@ export function setup(options = {}) {
       const line = installAgyStatusLine({ scriptsDir: path.join(claudeDir, 'scripts') });
       console.log(line.status === 'skipped' ? `SKIP  agy statusLine - ${line.why}` : `OK    agy statusLine ${line.status}`);
     } catch (err) { console.log(`ERR   agy statusLine: ${err.message}`); counters.errors++; }
+    try {
+      const perms = installAgyPermissions({ claudeSettingsFile: path.join(claudeDir, 'settings.json') });
+      console.log(`OK    agy permissions ${perms.status} (${perms.rules.allow.length} allow, ${perms.rules.deny.length} deny; user entries preserved)`);
+    } catch (err) { console.log(`ERR   agy permissions: ${err.message}`); counters.errors++; }
     // The checkouts the machine file declares are the workspaces agy trusts, as Claude works in them.
     if (machine.repos) try {
       const trust = installAgyTrustedWorkspaces({ repos: machine.repos });

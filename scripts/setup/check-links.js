@@ -12,7 +12,7 @@
 import fs from 'fs';
 import path from 'path';
 import { installCodexHooks } from './codex-hooks.mjs';
-import { installAgyConfig, agyInstalled } from './agy-config.mjs';
+import { installAgyConfig, installAgyPermissions, agyInstalled } from './agy-config.mjs';
 import {
   sourceDir,
   claudeDir,
@@ -162,6 +162,10 @@ export function checkLinks() {
       if (installAgyConfig({ agyDir, scriptsDir: path.join(claudeDir, 'scripts') }).changed)
         repaired.push('agy hooks/plugins config (re-merged)');
     } catch (error) { warnings.push(`agy config: ${error.message}`); }
+    try {
+      if (installAgyPermissions({ claudeSettingsFile: path.join(claudeDir, 'settings.json') }).status === 'written')
+        repaired.push('agy permissions (re-projected from the Claude user layer)');
+    } catch (error) { warnings.push(`agy permissions: ${error.message}`); }
   }
 
   return { repaired, warnings };

@@ -1,8 +1,8 @@
 // scripts/hooks/project-guard-bridge.mjs — trusted host-adapter bridge onto a repository's
 // canonical `.claude/settings*.json` guards and sanctioned doors.
 //
-// Family repositories declare their guard rules (`.claude/hooks/deny-commands.js` + `deny-rules.json`),
-// lifecycle dispatcher (`.claude/hooks/py.js -m dev_lab.dev.hookdispatch <Event>`), and sanctioned
+// Family repositories declare their guard rules (`.claude/hooks/deny-commands.cjs` + `deny-rules.json`),
+// lifecycle dispatcher (`.claude/hooks/py.cjs -m dev_lab.dev.hookdispatch <Event>`), and sanctioned
 // doors (`permissions.allow` `Bash(...)`) once under `.claude/`. Rather than duplicating host-specific
 // hook manifests in every repository or leaving dynamic path/subagent/consent rules unjudged on Codex
 // and Antigravity, both `agy-hook.mjs` and `codex-hook.mjs` normalize their host wire payloads onto
@@ -13,9 +13,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { isTrustedRepo } from '../runtime/repo-automode.mjs';
 import { agyToCanonicalPayload, stripAgyPromptEnvelope } from '../shared/agy-payload.mjs';
-import { ownPython } from '../shared/own-python.mjs';
+import { ownPython, OWN_ROOT } from '../shared/own-python.mjs';
 import { matchesBashAllow } from '../shared/claude-policy.mjs';
 
 export { stripAgyPromptEnvelope };
@@ -162,30 +163,63 @@ function tokenizeNodeCommand(cmd, repoRoot) {
   return [script, ...tokens.slice(2)];
 }
 
+/**
+ * One line for an engine that exited without a decision: its exit, the CAUSE (the engine's first stderr Error line, else its last, e.g.
+ * `ReferenceError: require is not defined`), and the door. Dropping stderr left "exited 1 without a door".
+ */
+export function engineFailure(what, r, door) {
+  const lines = String(r.stderr || r.error?.message || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const cause = lines.find(l => /^\w*Error\b/.test(l)) || lines.pop() || 'no stderr';
+  return `agent-guard: ${what} exited ${r.status ?? r.error?.code ?? 1}: ${cause} -- refused (fail closed); door: ${door}`;
+}
+
+/** This bridge's own file: a fail-closed refusal names it, so a stale copied bridge in the hook wiring is visible. */
+const BRIDGE_FILE = fileURLToPath(import.meta.url);
+const withBridge = text => `${text}; bridge: ${BRIDGE_FILE}`;
+
+/** Resolve whichever hook script extension (`.cjs` after dev-lab ESM migration, `.js` on older pins) the repo ships. */
+function resolveHookScript(repoRoot, stem) {
+  for (const ext of ['.cjs', '.js']) {
+    const p = path.join(repoRoot, '.claude', 'hooks', `${stem}${ext}`);
+    if (fs.existsSync(p)) return p;
+  }
+  return path.join(repoRoot, '.claude', 'hooks', `${stem}.cjs`);
+}
+
 /** Run dev-lab's declarative shell-deny guard directly from its data files (fail closed). */
-function runDeclarativeShellGuard({ repoRoot, cwd, payload, payloadJson, childEnv, timeout = 5000, run = spawnSync }) {
+function runDeclarativeShellGuard({ repoRoot, cwd, payload, payloadJson, childEnv, timeout = 20000, run = spawnSync }) {
   const commandText = String(payload?.tool_input?.command ?? '').trim();
   if (REPAIR_RE.test(commandText)) return { code: 0, stdout: '', stderr: '' };
-  const engine = path.join(repoRoot, '.claude', 'hooks', 'deny-commands.js');
+  const engine = resolveHookScript(repoRoot, 'deny-commands');
+  const launcher = resolveHookScript(repoRoot, 'py');
   const rules = path.join(repoRoot, '.claude', 'hooks', 'deny-rules.json');
+  const repair = `node "${launcher}" -m dev_lab.dev.agent_guard --install`;
   if (!fs.existsSync(engine) || !fs.existsSync(rules)) {
-    const repair = `node "${path.join(repoRoot, '.claude', 'hooks', 'py.js')}" -m dev_lab.dev.agent_guard --install`;
-    return { code: 2, stdout: '', stderr: `agent-guard: no engine at ${engine} or no rules at ${rules} -- refused (fail closed); repair: ${repair}` };
+    const present = ['.cjs', '.js'].map(ext => path.join(repoRoot, '.claude', 'hooks', `deny-commands${ext}`)).filter(p => fs.existsSync(p));
+    const stale = present.length
+      ? `; the lane has ${present.join(' and ')} yet this bridge refused: the hook wiring may run a stale copied bridge -- re-run this repo's Codex/Claude hook setup (node "${path.join(OWN_ROOT, 'scripts', 'setup', 'setup.js')}") so the wiring points at ${OWN_ROOT}`
+      : '';
+    return { code: 2, stdout: '', stderr: withBridge(`agent-guard: no engine at ${engine} or no rules at ${rules} -- refused (fail closed); repair: ${repair}${stale}`) };
   }
-  const r = run(process.execPath, [engine, rules], { cwd, input: payloadJson, encoding: 'utf8', timeout, env: childEnv, windowsHide: true });
+  // deny-commands gives internal Python sub-judges (liverun, shelllife, clone-check) 15 s; give the outer
+  // engine at least 20 s so its structured refusal/admission wins over an opaque outer ETIMEDOUT.
+  const effectiveTimeout = Math.max(timeout, 20000);
+  const r = run(process.execPath, engineArgv(engine, rules), { cwd, input: payloadJson, encoding: 'utf8', timeout: effectiveTimeout, env: childEnv, windowsHide: true });
   if (r.status === 2) return { code: 2, stdout: r.stdout || '', stderr: r.stderr || '' };
   if (r.error || r.status !== 0) {
-    return { code: 2, stdout: '', stderr: `agent-guard: the engine exited ${r.status ?? r.error?.code ?? 1} -- refused (fail closed)` };
+    return { code: 2, stdout: '', stderr: withBridge(engineFailure('the engine', r, `re-run agent_guard install from the current kit: ${repair}`)) };
   }
   return { code: 0, stdout: r.stdout || '', stderr: r.stderr || '' };
 }
 
 const isShellGuardWrapper = (cmd) =>
-  cmd.includes('.claude/hooks/deny-commands.js') && cmd.includes('.claude/hooks/deny-rules.json');
+  (cmd.includes('.claude/hooks/deny-commands.cjs') || cmd.includes('.claude/hooks/deny-commands.js'))
+  && cmd.includes('.claude/hooks/deny-rules.json');
 
 function runOneHandler(handler, { repoRoot, cwd, payload, payloadJson, childEnv, run = spawnSync }) {
   const cmd = String(handler?.command ?? '').trim();
   if (!cmd) return { code: 0, stdout: '', stderr: '' };
+  if (REPAIR_RE.test(String(payload?.tool_input?.command ?? '').trim())) return { code: 0, stdout: '', stderr: '' };
   const timeout = Math.min(Math.max(Number(handler?.timeout || 5) * 1000, 1000), 15000);
   if (isShellGuardWrapper(cmd)) {
     return runDeclarativeShellGuard({ repoRoot, cwd, payload, payloadJson, childEnv, timeout, run });
@@ -210,6 +244,49 @@ export function canonicalEventsFor(host, hostEvents) {
 }
 
 const FAMILY_REMEDY = 'run node scripts/setup/setup.js in cc-config (builds its own environment, whose lock carries dev-lab)';
+
+/**
+ * Run a deny engine as CommonJS whatever its extension: a pre-rename `deny-commands.js` (an older dev-lab pin) under
+ * cc-config's `"type": "module"` package.json would otherwise load as ESM and die on `require`, and so would the
+ * sibling `.js` it requires (`venv_resolver.js`). `__dirname`, `require` and `process.argv[2]` (the rules) stay its own.
+ */
+const CJS_LOADER = "const M=require('module'),fs=require('fs');const f=process.argv[1];"
+  + "M._extensions['.js']=(m,file)=>m._compile(fs.readFileSync(file,'utf8'),file);"
+  + "process.argv=[process.argv[0],f,...process.argv.slice(2)];const m=new M(f,null);m.filename=f;"
+  + "m.paths=M._nodeModulePaths(require('path').dirname(f));require.main=m;m._compile(fs.readFileSync(f,'utf8'),f);";
+export const engineArgv = (engine, rules) => ['-e', CJS_LOADER, engine, rules];
+
+/**
+ * The machine-level repair doors of a broken family guard (#1195): cc-config's setup and a fast-forward of its
+ * checkout, each run alone. Named in the wall and admitted by it, so the guard's own crash never locks out its repair.
+ */
+export function ccConfigRepairDoors(ownRoot = OWN_ROOT) {
+  return [`git -C "${ownRoot}" pull --ff-only`, `node "${path.join(ownRoot, 'scripts', 'setup', 'setup.js')}"`];
+}
+
+const samePath = (a, b) => {
+  const norm = x => path.resolve(String(x)).replace(/[\\/]+$/, '');
+  const [x, y] = [norm(a), norm(b)];
+  return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y;
+};
+
+/** Whether `command` (run in `cwd`) is exactly one cc-config repair door, alone. */
+export function isCcConfigRepair(command, cwd, ownRoot = OWN_ROOT) {
+  const cmd = String(command ?? '').trim();
+  if (/[;&|<>`$()\n\r]/.test(cmd.replace(/"[^"]*"|'[^']*'/g, '""'))) return false;
+  const tokens = [...cmd.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(m => m[1] ?? m[2] ?? m[3]);
+  if (tokens[0] === 'node' && tokens.length === 2) {
+    return samePath(path.resolve(cwd || '.', tokens[1]), path.join(ownRoot, 'scripts', 'setup', 'setup.js'));
+  }
+  if (tokens.join(' ') === 'git pull --ff-only') return samePath(cwd || '.', ownRoot);
+  if (tokens.length === 5 && tokens[0] === 'git' && tokens[1] === '-C' && tokens.slice(3).join(' ') === 'pull --ff-only') {
+    return samePath(tokens[2], ownRoot);
+  }
+  return false;
+}
+
+const brokenFamily = (cause, ownRoot) =>
+  withBridge(`${cause} -- refused (fail closed); only its repair is admitted, each command alone: ${ccConfigRepairDoors(ownRoot).join('  then  ')}`);
 
 /**
  * The family deny engine and rows from the dev-lab cc-config's own environment pins (D99; own-python.mjs): one source,
@@ -237,16 +314,23 @@ export function installedFamilyGuard({ python = ownPython(), run = spawnSync,
 }
 
 /** An untrusted (or repo-less) call: only the installed family rows judge it, fail closed. */
-function runFamilyGuard(hostEvent, input, { host, env, isSubagent, run, family, cwd }) {
+function runFamilyGuard(hostEvent, input, { host, env, isSubagent, run, family, cwd, ownRoot }) {
   if (resolveCanonicalEvent(host, hostEvent, input, isSubagent) !== 'PreToolUse') return null;
   const payload = host === 'agy'
     ? agyToCanonicalPayload('PreToolUse', input, { repoRoot: cwd, isSubagent })
     : codexToCanonicalPayload('PreToolUse', input, { repoRoot: cwd, env, isSubagent });
   if (payload.tool_name !== 'Bash' && payload.tool_name !== 'PowerShell') return null;
+  const repairing = isCcConfigRepair(payload.tool_input?.command, payload.cwd || cwd, ownRoot);
   const guard = family();
-  if (guard.error) return { denyReason: `agent-guard: family deny rows unavailable: ${guard.error} -- refused (fail closed); ${FAMILY_REMEDY}`, contexts: [], allowDoor: false };
-  const r = run(process.execPath, [guard.engine, guard.rules], { cwd: payload.cwd || cwd, input: JSON.stringify(payload), encoding: 'utf8', timeout: 5000, windowsHide: true });
-  if (r.error || (r.status !== 0 && r.status !== 2)) return { denyReason: `agent-guard: the family engine exited ${r.status ?? r.error?.code} -- refused (fail closed)`, contexts: [], allowDoor: false };
+  if (guard.error) {
+    return repairing ? null : { denyReason: brokenFamily(`agent-guard: family deny rows unavailable: ${guard.error}; ${FAMILY_REMEDY}`, ownRoot), contexts: [], allowDoor: false };
+  }
+  const r = run(process.execPath, engineArgv(guard.engine, guard.rules), { cwd: payload.cwd || cwd, input: JSON.stringify(payload), encoding: 'utf8', timeout: 5000, windowsHide: true });
+  if (r.error || (r.status !== 0 && r.status !== 2)) {
+    if (repairing) return null;
+    const cause = engineFailure('the family engine', r, FAMILY_REMEDY).replace(' -- refused (fail closed); door: ', '; ');
+    return { denyReason: brokenFamily(cause, ownRoot), contexts: [], allowDoor: false };
+  }
   let reason = r.status === 2 ? (r.stderr || '').trim() : '';
   try {
     const spec = JSON.parse((r.stdout || '').trim() || '{}').hookSpecificOutput ?? {};
@@ -294,12 +378,13 @@ export function runProjectGuards(hostEvent, input = {}, {
   isSubagent = false,
   run = spawnSync,
   family = installedFamilyGuard,
+  ownRoot = OWN_ROOT,
 } = {}) {
   const start = input.workspacePaths?.[0] || input.cwd;
   const repoRoot = findProjectRootWithClaudeSettings(start);
   const trustOpts = { home, ...(trust !== undefined ? { trust } : {}), ...(runGit ? { runGit } : {}) };
   if (!repoRoot || !isTrustedRepo(repoRoot, trustOpts).trusted) {
-    return runFamilyGuard(hostEvent, input, { host, env, isSubagent, run, family, cwd: repoRoot || start || process.cwd() });
+    return runFamilyGuard(hostEvent, input, { host, env, isSubagent, run, family, ownRoot, cwd: repoRoot || start || process.cwd() });
   }
 
   const claudeEvent = resolveCanonicalEvent(host, hostEvent, input, isSubagent);

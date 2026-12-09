@@ -4,6 +4,10 @@ import os from 'os';
 import fs from 'fs';
 import { PassThrough } from 'stream';
 import { spawn } from 'child_process';
+import { armDeadline } from '../shared/hook-deadline.mjs';
+
+// A status line abandoned by the harness ends itself (hook-deadline.mjs) instead of waiting on its stdin forever.
+armDeadline('hud-hook');
 
 function getLatestPluginPath() {
     const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
@@ -70,7 +74,7 @@ if (!process.stdin.isTTY) {
                 import('../bridge/quota.mjs'), import('../shared/seats.mjs'), import('../shared/own-python.mjs')]);
             // Off unless this host runs the dashboard: nothing else reads the series.
             if (recordsQuota()) {
-                const child = spawn(ownPython(), usageArgs('record', 'claude', '--dir', configDir()),
+                const child = spawn(ownPython({ windowless: true }), usageArgs('record', 'claude', '--dir', configDir()),
                     { detached: true, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
                 child.on('error', () => {});
                 child.stdin.on('error', () => {});

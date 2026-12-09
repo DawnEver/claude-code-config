@@ -8,9 +8,9 @@
 // dev-lab's preflight proves the call can succeed and writes a short-lived receipt; this hook is the other half:
 // when the final message ASKS the user for a code (TOTP / consent / one-time / cluster code), it reads the fresh
 // receipts through dev-lab's own CLI -- the narrow interface, never its state layout --
-//   node <cwd>/.claude/hooks/py.js -m dev_lab.ops.consent receipts     (exit 0: one is fresh; 1: none)
+//   node <cwd>/.claude/hooks/py.cjs -m dev_lab.ops.consent receipts     (exit 0: one is fresh; 1: none)
 // and blocks the stop unless one is fresh, naming the preflight door. A checkout with no dev-lab door
-// (.claude/hooks/py.js absent) has no consent machinery to preflight: the stop passes.
+// (.claude/hooks/py.cjs absent) has no consent machinery to preflight: the stop passes.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -50,7 +50,7 @@ export function finalMessage(payload) {
 
 /** dev-lab's answer on the fresh receipts in `cwd`: {status, said}; status null when no dev-lab door is there. */
 export function readReceipts(cwd, { run = spawnSync } = {}) {
-  const door = path.join(cwd, '.claude', 'hooks', 'py.js');
+  const door = path.join(cwd, '.claude', 'hooks', 'py.cjs');
   if (!fs.existsSync(door)) return { status: null, said: '' };
   const res = run(process.execPath, [door, '-m', 'dev_lab.ops.consent', 'receipts'],
     { cwd, encoding: 'utf8', timeout: 4000, windowsHide: true });

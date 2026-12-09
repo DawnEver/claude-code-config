@@ -15,7 +15,7 @@ export class DashboardHub extends DurableObject {
     const config = parseDashboardConfig(env.DASHBOARD_CONFIG, env.TELEGRAM_PUBLIC_KEY);
     const log = (m) => console.log(m);
     const send = env.DASHBOARD_BOT_TOKEN
-      ? telegramNotifier({ token: env.DASHBOARD_BOT_TOKEN, chatIds: config.allowedUserIds, lang: config.alertLang, log })
+      ? telegramNotifier({ token: env.DASHBOARD_BOT_TOKEN, chatIds: config.allowedUserIds, appUrl: config.url, lang: config.alertLang, log })
       : (a) => log(`alert ${a.kind} not sent: no DASHBOARD_BOT_TOKEN (deploy.mjs deploy)`);
     // The send outlives the request that raised it.
     const notify = (a) => ctx.waitUntil(Promise.resolve(send(a)));

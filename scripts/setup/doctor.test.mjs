@@ -567,6 +567,7 @@ test('checkPublicHygiene: the real tracked tree is clean', () => {
 test('checkChannelServer: FAIL per bridged config dir that lost the session-bridge registration', () => {
   const home = tempDir('doctor-channel-');
   const server = path.join(home, 'server.mjs');
+  fs.writeFileSync(server, '');
   const base = path.join(home, '.claude');
   const seat = path.join(home, '.claude-a');
   fs.mkdirSync(seat);
@@ -577,6 +578,19 @@ test('checkChannelServer: FAIL per bridged config dir that lost the session-brid
   const out = checkChannelServer({ bridged: true, dirs, server, home });
   assert.deepEqual(out.map((f) => [f.level, f.id]), [['FAIL', 'channel-server']]);   // base ok, b has no config yet
   assert.match(out[0].title, /^seat a: .*not registered/);
+});
+
+test('checkChannelServer: a registration at the expected path whose file does not exist FAILs as dangling', () => {
+  const home = tempDir('doctor-channel-');
+  const server = path.join(home, 'runtime', 'server.mjs');   // the runtime worktree was never placed
+  const dirs = [{ alias: null, dir: path.join(home, '.claude') }];
+  fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ mcpServers: { 'session-bridge': { args: [server] } } }));
+  const out = checkChannelServer({ bridged: true, dirs, server, home });
+  assert.deepEqual(out.map((f) => [f.level, f.id]), [['FAIL', 'channel-server']]);
+  assert.match(out[0].title, /^base: .*a file that does not exist/);
+  fs.mkdirSync(path.dirname(server));
+  fs.writeFileSync(server, '');
+  assert.deepEqual(checkChannelServer({ bridged: true, dirs, server, home }), [], 'PLANTED CONTROL: once the file exists the same registration is ok');
 });
 
 test('rules-symbols: a rule file (AGENTS.md) naming a function or constant the code no longer has fails', async () => {

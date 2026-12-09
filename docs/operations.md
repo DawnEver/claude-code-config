@@ -35,6 +35,7 @@ entry present it is one `exec node`.
 | `SessionStart` | `setup-check-hook.js` | Verifies/heals `~/.claude` links via `scripts/setup/check-links.js` |
 | `SessionStart` | `doctor.js --hook` | Reports failing invariants only (silent when healthy) |
 | `SessionStart` | `bridge/ensure.mjs` (background) | Starts the bridge daemon when none runs |
+| `SessionStart` (`source` compact) | `compact-goal-hook.js` (concurrent) | Re-injects the session's active `/goal` as additionalContext, read from its transcript (the one source; `/goal clear` ends it); a read failure is one stderr line, never fatal |
 | `SessionEnd` | `sync-hook.js --remind` | Reports uncommitted files / unpushed commits. Pushing stays explicit |
 | `Notification` | `notify-hook.js`, then `bridge-hook.js` (permission/idle/elicitation only) | Native OS notification — see [`setup.md`](setup.md) § Notifications; the bridge's waiting state |
 | `PreToolUse` (`AskUserQuestion`) | `no-ask-hook.js`, first | Denies the dialog (user ruling 2026-11-29): write the question in the reply text and end the turn; unanswered, skip it and keep iterating on the tasks already decided; the template's `permissions.deny` row is the backstop ([`bridge.md`](bridge.md) § Questions) |

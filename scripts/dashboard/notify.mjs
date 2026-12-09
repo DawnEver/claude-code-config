@@ -7,7 +7,8 @@
 //   <detail>
 //   <link>
 //
-// ALERTS is the single table of kinds: each names its subject, detail and link; the words are
+// ALERTS is the single table of kinds: each names its subject, detail and link, or the dashboard
+// panel it opens (`panel`: a button opening the Mini App at that panel); the words are
 // i18n keys (`alert.<kind>` the heading, `alert.detail.*` the details). Plain text, no parse
 // mode: nothing a host reports can turn into markup or a link it did not write.
 
@@ -46,6 +47,12 @@ const ALERTS = {
     detail: (a, now, lang) => (a.total > 0 ? t('alert.detail.hpcBudget', lang, { used: a.spent + a.committed, total: a.total,
       pct: Math.round(((a.spent + a.committed) / a.total) * 100), window: Math.round((a.window ?? 0) * 100), until: a.until, projected: a.projected }) : null),
   },
+  'landing-red': {
+    subject: (a) => a.repo,
+    detail: (a, now, lang) => t('alert.detail.landingRed', lang, { for: countdown(now, Date.parse(a.since)), blocker: a.blocker }),
+    panel: 'landing',
+  },
+  'landing-rule': { subject: (a) => a.repo, detail: (a) => a.rule, panel: 'landing' },
   'config-refused': {
     subject: (a) => `${a.key} = ${JSON.stringify(a.value)}`,
     detail: (a, now, lang) => t('alert.detail.refusedBy', lang, { host: a.host, error: a.error }),
@@ -63,19 +70,27 @@ export function alertText(a, now = Date.now(), lang = 'en') {
   return [`${t(`alert.${a.kind}`, lang)}${subject ? `${t('alert.sep', lang)}${subject}` : ''}`, k.detail?.(a, now, lang), k.url?.(a)].filter(Boolean).join('\n');
 }
 
+/** The button opening the dashboard at the alert's panel, or null (no panel, or no dashboard url). */
+export function alertMarkup(a, appUrl, lang = 'en') {
+  const panel = ALERTS[a.kind]?.panel;
+  if (!panel || !appUrl) return null;
+  return { inline_keyboard: [[{ text: t('alert.open', lang, { panel: t(`alert.panel.${panel}`, lang) }), web_app: { url: `${appUrl.replace(/#.*$/, '')}#${panel}` } }]] };
+}
+
 /**
  * `notify(alert)` sending each alert to every chat in `chatIds` (a user id is that user's private
  * chat with the bot). Never throws: a failure is logged without the token, and the next chat is
  * tried. Resolves the chats it reached.
  */
-export function telegramNotifier({ token, chatIds, lang = 'en', fetch = globalThis.fetch, log = () => {}, now = Date.now }) {
+export function telegramNotifier({ token, chatIds, appUrl = null, lang = 'en', fetch = globalThis.fetch, log = () => {}, now = Date.now }) {
   return async (alert) => {
     const text = alertText(alert, now(), lang).slice(0, TELEGRAM_MAX);
+    const markup = alertMarkup(alert, appUrl, lang);
     const reached = [];
     for (const chatId of chatIds) {
       try {
         const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ chat_id: chatId, text, link_preview_options: { is_disabled: true } }) });
+          body: JSON.stringify({ chat_id: chatId, text, link_preview_options: { is_disabled: true }, ...(markup ? { reply_markup: markup } : {}) }) });
         const out = await res.json().catch(() => ({}));
         if (out.ok) reached.push(chatId);
         else log(`alert ${alert.kind} to ${chatId} not sent: ${out.description ?? `HTTP ${res.status}`}`);

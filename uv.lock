@@ -188,8 +188,8 @@ wheels = [
 
 [[package]]
 name = "dev-lab"
-version = "0.0.1.dev5632+gd3dfbaf0b"
-source = { git = "https://github.com/DawnEver/dev-lab.git?branch=integrate%2Fmain#d3dfbaf0b934e9d9476cd31f354ef852dcb20113" }
+version = "0.0.1.dev6048+g71356edb2"
+source = { git = "https://github.com/DawnEver/dev-lab.git?branch=integrate%2Fmain#71356edb2b3f37a3aa322278c5ad3867e1e04236" }
 dependencies = [
     { name = "cryptography" },
     { name = "lab-commons", extra = ["io", "paths", "structured", "units"] },
@@ -347,8 +347,8 @@ wheels = [
 
 [[package]]
 name = "lab-commons"
-version = "0.3.1.dev1847+gf59bc2a44"
-source = { git = "https://github.com/DawnEver/lab-commons.git#f59bc2a441d8bd4c0d37a0358d00584a09f45cd7" }
+version = "0.3.1.dev1919+gfea5b3f75"
+source = { git = "https://github.com/DawnEver/lab-commons.git#fea5b3f752d9015b2235c3c4e55ef447aca9ed29" }
 
 [package.optional-dependencies]
 io = [

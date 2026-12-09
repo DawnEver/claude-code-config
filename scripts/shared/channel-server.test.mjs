@@ -28,7 +28,9 @@ test('a config without the server is missing, and ensure registers it keeping ot
 });
 
 test('a registration pointing at another path is stale and is rewritten', () => {
-  const f = fixture({ mcpServers: { [CHANNEL_SERVER]: { command: 'node', args: ['/gone/server.mjs'] } } });
+  const other = path.join(tempDir('channel-server-'), 'server.mjs');
+  fs.writeFileSync(other, '');
+  const f = fixture({ mcpServers: { [CHANNEL_SERVER]: { command: 'node', args: [other] } } });
   assert.equal(channelServerState(f.file, f.server), 'stale');
   assert.equal(ensureChannelServer(f.file, f.server), true);
   assert.deepEqual(f.read().mcpServers[CHANNEL_SERVER].args, [f.server]);
@@ -43,4 +45,15 @@ test('an absent or unreadable config is never created or repaired', () => {
   fs.writeFileSync(broken.file, '{not json');
   assert.equal(ensureChannelServer(broken.file, broken.server), false);
   assert.equal(fs.readFileSync(broken.file, 'utf8'), '{not json');
+});
+
+test('a registration whose server file does not exist is dangling; a missing server is never registered', () => {
+  const f = fixture({ mcpServers: { [CHANNEL_SERVER]: { command: 'node', args: ['/gone/server.mjs'] } } });
+  fs.unlinkSync(f.server);
+  assert.equal(channelServerState(f.file, f.server), 'dangling');
+  assert.equal(ensureChannelServer(f.file, f.server), false, 'registering a file that is not there would start no channel');
+  assert.deepEqual(f.read().mcpServers[CHANNEL_SERVER].args, ['/gone/server.mjs']);
+  fs.writeFileSync(f.server, '');
+  assert.equal(ensureChannelServer(f.file, f.server), true, 'PLANTED CONTROL: once the file exists it is registered');
+  assert.equal(channelServerState(f.file, f.server), 'ok');
 });

@@ -34,3 +34,28 @@ test('an unreadable table names its door', () => {
   assert.throws(() => identityNames({ run: () => ({ status: 1, stderr: 'No module named dev_lab' }) }),
     /dev_lab\.dev\.native_session.*No module named dev_lab.*node scripts\/setup\/setup\.js/);
 });
+
+const ONE_TABLE = JSON.stringify({ harnesses: [{ agent: "claude", primary: "CLAUDE_CODE_SESSION_ID", auxiliary: [] }] });
+
+test('a missing interpreter is rebuilt once, said, and the table read again', () => {
+  const calls = [], said = [];
+  let rebuilt = 0;
+  const run = () => (calls.push(1), calls.length === 1 ? { error: { code: 'ENOENT' } } : { status: 0, stdout: ONE_TABLE });
+  const names = identityNames({ run, rebuild: () => (rebuilt++, { ok: true }), say: (l) => said.push(l) });
+  assert.deepEqual(names, { claude: ['CLAUDE_CODE_SESSION_ID'] });
+  assert.equal(rebuilt, 1);
+  assert.equal(calls.length, 2);
+  assert.match(said.join('\n'), /missing.*rebuilding/);
+});
+
+test('a failed rebuild names its cause and the setup door', () => {
+  const run = () => ({ error: { code: 'ENOENT' } });
+  assert.throws(() => identityNames({ run, rebuild: () => ({ error: 'uv is not installed' }), say: () => {} }),
+    /missing and the rebuild failed \(uv is not installed\).*node scripts\/setup\/setup\.js/);
+});
+
+test('planted control: an interpreter that runs but fails is never rebuilt', () => {
+  let rebuilt = 0;
+  assert.throws(() => identityNames({ run: () => ({ status: 1, stderr: 'boom' }), rebuild: () => (rebuilt++, { ok: true }), say: () => {} }));
+  assert.equal(rebuilt, 0);
+});

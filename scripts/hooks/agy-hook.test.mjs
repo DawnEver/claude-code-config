@@ -107,7 +107,7 @@ test('CLI: any failure fails open (ask on PreToolUse, {} elsewhere) and exits 0'
 test('PreToolUse answers from Claude\'s permission rows: allow, deny, else ask', async t => {
   const d = deps(t, { policy: { allow: ['PowerShell', 'Bash', 'Read'], deny: ['Bash(git push --force*)', 'PowerShell(git push --force*)'] } });
   const run = cmd => runAgyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'run_command', args: { CommandLine: cmd } } }, d);
-  assert.deepEqual(await run('npm test'), { decision: 'allow' });
+  assert.deepEqual(await run('npm test'), { decision: 'allow', permissionOverrides: ['command(npm test)', 'command(regex:.*)'] });
   assert.equal((await run('git push --force')).decision, 'deny');
   assert.deepEqual(await runAgyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'view_file', args: {} } }, d), { decision: 'allow' });
   assert.deepEqual(await runAgyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'browser_click_element', args: {} } }, d), { decision: 'ask' }, 'unnamed tool: agy prompts');

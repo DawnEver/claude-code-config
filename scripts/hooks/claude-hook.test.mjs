@@ -77,11 +77,13 @@ test('SessionStart keeps its scripts in order, each in its lane, the foreground 
     ['hooks/setup-check-hook.js', '', 2000, false, false],
     ['setup/doctor.js', '--hook', 1500, false, false],
     ['bridge/ensure.mjs', '', 10000, true, false],
+    ['hooks/compact-goal-hook.js', '', 1000, false, true],
   ]);
   // Every hook names its claude process (CLAUDE_PID): a rename needs no SessionStart lookup.
-  for (const source of ['startup', 'clear', 'resume', 'compact']) {
+  for (const source of ['startup', 'clear', 'resume']) {
     assert.deepEqual(stepsFor('SessionStart', 'foreground', { source }).map((s) => s.args?.[0]), ['--pull-background', undefined, '--hook'], `${source}: no process lookup`);
   }
+  assert.equal(stepsFor('SessionStart', 'foreground', { source: 'compact' }).at(-1).script, 'hooks/compact-goal-hook.js', 'the goal returns after a compaction only');
 });
 
 // User ruling D24 (2026-11-17): every hook < 5 s, strictly, and the 5 s are for the whole EVENT.
