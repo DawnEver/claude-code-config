@@ -185,3 +185,25 @@ test('push: an unchanged snapshot is skipped until the heartbeat; any change or 
   respond = () => ({ ok: true, status: 200, json: async () => ({ accepted: true }) });
   t = 92000; assert.equal(await push.tick(), true, 'a failed push is retried on the next tick');
 });
+
+test('push: carries the landing report when the host reads one, nothing otherwise', () => {
+  const base = { url: 'https://gw.example', hostToken: 't', machine: 'host-a', sessions: () => [] };
+  assert.equal('landing' in new DashboardPush(base).body(), false);
+  const landing = { at: 1, repos: [{ name: 'o/a' }] };
+  assert.deepEqual(new DashboardPush({ ...base, landing: () => landing }).body().landing, landing);
+});
+
+test('config: the landing collector runs a command, so only the machine-local layer declares it', () => {
+  const dir = tempDir('dash-');
+  const read = (shared, local = {}) => {
+    fs.writeFileSync(path.join(dir, 's.json'), JSON.stringify({ bridge: shared }));
+    fs.writeFileSync(path.join(dir, 'l.json'), JSON.stringify({ bridge: local }));
+    const c = readBridgeConfig({ sharedPath: path.join(dir, 's.json'), localPath: path.join(dir, 'l.json') });
+    return c.landing ?? c.landingError;
+  };
+  const door = ['py', '-m', 'door'];
+  assert.equal(read({ landing: { command: door } }), null, 'a command in the synced layer never runs');
+  assert.deepEqual(read({}, { landing: { command: door, everyMinutes: 10 } }), { command: door, everyMs: 600000 });
+  assert.match(read({}, { landing: { command: 'py' } }), /argv/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

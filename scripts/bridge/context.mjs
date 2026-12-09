@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'child_process';
 import { forgeSources } from './forges.mjs';
 import { hpcConfig } from './hpc.mjs';
+import { landingConfig } from './landing.mjs';
 import { repoKey } from '../shared/repo-key.mjs';
 import { readMergedEnvSettings, ENV_SETTINGS_PATH, LOCAL_ENV_SETTINGS_PATH } from '../shared/config.mjs';
 import { CONFIG_KEYS, parseConfigChange } from '../shared/dashboard-schema.mjs';
@@ -67,7 +68,8 @@ export function balanceEntries(raw) {
  *          bridge.dashboard.{url, everySeconds?} (push to the dashboard; off without url + hostToken)
  * local:   bridge.botToken, bridge.approvalsFromTelegram, bridge.dashboard.hostToken,
  *          bridge.hpc.{command, everyHours?} (the HPC collector, scripts/bridge/hpc.mjs)
- * Either layer may set any key; local wins — except dashboard.hostToken and hpc, local only.
+ *          bridge.landing.{command, everyMinutes?} (the landing collector, scripts/bridge/landing.mjs)
+ * Either layer may set any key; local wins — except dashboard.hostToken, hpc and landing, local only.
  * The sender allowlist is not here: it is the machine's channel declaration (bridgeAllowlist).
  */
 export function readBridgeConfig({ sharedPath = ENV_SETTINGS_PATH, localPath = LOCAL_ENV_SETTINGS_PATH } = {}) {
@@ -85,6 +87,7 @@ export function readBridgeConfig({ sharedPath = ENV_SETTINGS_PATH, localPath = L
     codexSources: Array.isArray(b.codexSources) ? b.codexSources.filter((s) => typeof s === 'string') : BRIDGE_DEFAULTS.codexSources,
     ...dashboardConfig(b.dashboard, localBridge(localPath).dashboard?.hostToken),
     ...hpcCollector(localBridge(localPath).hpc),
+    ...landingCollector(localBridge(localPath).landing),
     balances: balanceEntries(b.balances),
     forges: forgeSources(b.forges),
     projects,
@@ -108,6 +111,11 @@ export function bridgeAllowlist({ sharedPath = ENV_SETTINGS_PATH, localPath = LO
  */
 function hpcCollector(raw) {
   try { return { hpc: hpcConfig(raw), hpcError: null }; } catch (e) { return { hpc: null, hpcError: e.message }; }
+}
+
+/** {landing, landingError}: the landing collector (scripts/bridge/landing.mjs); local layer only, like the HPC one. */
+function landingCollector(raw) {
+  try { return { landing: landingConfig(raw), landingError: null }; } catch (e) { return { landing: null, landingError: e.message }; }
 }
 
 function localBridge(localPath) {

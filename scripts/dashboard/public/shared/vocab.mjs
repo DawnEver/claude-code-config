@@ -60,3 +60,5 @@ export const TASK_LABEL_MAX = 200;
 export const WAITING_MAX = 300;
 /** Tasks listed per session at most: running ones first. */
 export const MAX_TASKS = 50;
+/** A landing tip red longer than this is marked on the Landing panel and alerted (scripts/bridge/landing.mjs). */
+export const LANDING_RED_MS = 4 * 3600000;

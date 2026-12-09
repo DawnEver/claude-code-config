@@ -344,7 +344,7 @@ GLM, ...) reads as `unsupported: <provider> exposes no balance API to an API key
 Everything that needs the human is sent by the dashboard bot to each allowed user's private
 chat. `notify.mjs` is the one sender and the one shape: every message is an alert of a kind in
 its `ALERTS` table, worded in `alertLang` (i18n `alert.*`) as `<what happened>: <subject>`, a
-detail line, then a link; plain text, no parse mode. `npm run dashboard -- test-alert` sends a
+detail line, then a link; plain text, no parse mode. A kind with a `panel` adds a button opening the Mini App at that panel (`alertMarkup`). `npm run dashboard -- test-alert` sends a
 `test` alert through the same code with this machine's bot token (does the chat reach you?).
 The registry judges what is worth telling, as data, and keeps no list of alerts:
 
@@ -355,6 +355,7 @@ The registry judges what is worth telling, as data, and keeps no list of alerts:
 | a failed turn (Claude `StopFailure`, Codex `failed`) | the bridge daemon, an outbox on the push (`DashboardPush.raise`) | alert id (a push re-sent after a lost reply alerts once) |
 | a config change refused by a host | `#settle` | report |
 | an HPC budget running out: spent plus committed past its total, or its spend so far projected past it before its window ends | the HPC host (`hpc.mjs budgetAlert`), an outbox on the push | condition (recovering clears it; kept in the host's HPC state) |
+| a landing tip red > 4 h; a branch rule blocking a normal merge (each with a button opening the Landing panel) | the landing host (`landing.mjs landingConditions`), an outbox on the push | condition (recovering clears it; kept in the host's landing state) |
 
 - **Budget**: the alarm is set for when the next host would turn silent, never on a fixed timer:
   while hosts push it fires at most once per `offlineAlertSeconds` (288 Durable Object requests
@@ -440,6 +441,44 @@ picks repos with activity in it; *Needs attention* lists a failing default branc
 conflicting PRs, and failing branches a session works on; each repo is a folded row (`foldRow`,
 the same component as the Quota accounts) opening to its open PRs and active branches.
 
+### Landing
+
+The Code tab's first block (`view.mjs landingView`; a `#landing` link, the landing alerts'
+button, opens the tab at it): one row per family repo as a dev-lab forge host last read its
+landing state — open PRs, the oldest one's age, the first blocker, how long its landing tip has
+been red (marked past 4 h, `LANDING_RED_MS` in `vocab.mjs`, the same line the alert is raised at)
+and each RULE finding (a branch rule that blocks a normal merge), with when and by which host it
+was read. Shown only once a host reports it; a repo two hosts read shows the newer reading.
+
+**The dashboard knows no forge queue.** A host that declares it runs one read door — the dev-lab
+LAND tick's state as a command printing the report below — every `everyMinutes` (default 5), and
+the snapshot push carries its last good report as `landing: {at, repos}` (`at`: the read time,
+host clock, ms). A failed read is logged (`landing: read failed (…)`) and the last report stays.
+Off by default and machine-local only, like HPC: `"bridge": { "landing": { "command": ["<dev-lab
+venv python>", "-m", "<the dev-lab landing door>", "--json"], "everyMinutes": 5 } }` in
+`~/.claude/claude_env_settings.local.json`; a malformed block logs `landing: off (<reason>)`.
+
+**The report (schema 1)** — what the door prints, one JSON object (`scripts/bridge/landing.mjs`
+reads it; a door speaking another `schema` is refused, naming the fix):
+
+```json
+{ "schema": 1,
+  "repos": [ { "name": "owner/repo", "open": 3, "oldest_s": 93600, "blocker": "tests/base FAIL on 1a2b3c4",
+               "red_since": "2026-12-06T07:00:00Z", "rules": ["main: required review blocks a normal merge"] } ] }
+```
+
+- `name` — `owner/repo` (`[\w.-]`), at most 50 repos; `open` — open PRs (integer ≥ 0);
+  `oldest_s` — the oldest open PR's age in seconds, `null` with none; `blocker` — the first thing
+  stopping a land, one line (≤ 200 chars), `null` when nothing does; `red_since` — when the
+  landing tip turned red, ISO 8601, `null` while green; `rules` — each merge-blocking rule, one
+  line each (≤ 10), `[]` when none. Anything else is dropped at the gateway (`parseHostPush`).
+- **No alerts in the report.** The two alerts are derived from it on the host (`landingConditions`)
+  and ride the push's existing `alerts` outbox: `{id, kind: 'landing-red', repo, since, blocker}`
+  for a tip red > 4 h, `{id, kind: 'landing-rule', repo, rule}` per blocking rule. Once per
+  condition (red: the repo and its `red_since`; rule: the repo and the rule's text), kept in
+  `~/.claude/bridge/landing-state-<home>.json` across a daemon hand-over; a condition absent from a
+  report is forgotten, so its return alerts again.
+
 ## Config
 
 The dashboard shows each host's config and may change a fixed few keys — behavior that grants
@@ -503,7 +542,7 @@ Dashboard membership has one home: the shared `bridge.dashboard` block of
    **Membership deploy**: `host-token` runs it; by hand (`npm run dashboard -- deploy`) only
    after changing `botId`, the declared `session-bridge` channel user, `offlineAlertSeconds` or
    `alertLang`. It derives the Worker's `DASHBOARD_CONFIG` secret (`botId`, `allowedUserIds` —
-   the deploying machine's channel declaration, never a settings key — `hosts`, and the optional shared
+   the deploying machine's channel declaration, never a settings key — `hosts`, `url` (`bridge.dashboard.url`: an alert's button opens the app there), and the optional shared
    `bridge.dashboard.offlineAlertSeconds` / `offlineAlertExclude` / `alertLang` — `en` or `zh`) from the merged config —
    never a host token — and the `DASHBOARD_BOT_TOKEN` secret from this machine's
    `bridge.dashboard.botToken` when this machine has it (step 5). Any machine can deploy: one

@@ -11,6 +11,7 @@ import { demoMasker } from './public/demo.mjs';
 import { mockDashboard } from './public/mock.mjs';
 import { quotaAlertsFor } from './public/shared/quota-model.mjs';
 import { alertText, telegramNotifier, ALERT_KINDS } from './notify.mjs';
+import { landingView } from './public/view.mjs';
 const locale = (name) => JSON.parse(fs.readFileSync(new URL(`./public/shared/locales/${name}`, import.meta.url), 'utf8'));
 const EN = locale('strings.json');
 const ZH = locale('strings.zh.json');
@@ -247,7 +248,7 @@ test('config: DASHBOARD_CONFIG fails loudly, and is derived from the shared brid
   const bridge = { allowedUserIds: [MALLORY], dashboard: { url: 'https://dashboard.example.com', botId: BOT_ID, hosts: { 'host-a': hash }, hostToken: 'local-secret' } };
   const allowlist = { allowedUserIds: [ALICE], why: null, stale: 'named' };
   const derived = dashboardConfigFrom(bridge, allowlist);
-  assert.deepEqual(derived, { domain: 'dashboard.example.com', config: { botId: BOT_ID, allowedUserIds: [ALICE], hosts: { 'host-a': hash } } });
+  assert.deepEqual(derived, { domain: 'dashboard.example.com', config: { botId: BOT_ID, allowedUserIds: [ALICE], hosts: { 'host-a': hash }, url: 'https://dashboard.example.com/' } });
   assert.ok(!JSON.stringify(derived).includes('local-secret'), 'a host token never reaches the Worker');
   assert.throws(() => dashboardConfigFrom({ ...bridge, dashboard: { ...bridge.dashboard, url: 'https://dashboard.example.com/x' } }, allowlist), /origin/);
   assert.throws(() => dashboardConfigFrom(bridge, { allowedUserIds: [], why: 'nothing declared; declare it in hosts-config', stale: null }), /nobody could open.*hosts-config/);
@@ -1208,4 +1209,55 @@ test('a deploy applies the usage store migrations before it uploads the Worker',
 test('every mock session carries the display the bridge snapshot does', () => {
   const sessions = mockDashboard(0).hosts.flatMap(h => h.sessions);
   for (const s of sessions) assert.match(s.display, new RegExp(`^${s.hostId} · ${s.agent} · [0-9a-f]+$`));
+});
+
+// ── Landing (docs/dashboard.md "Landing") ──
+
+const LAND_AT = NOW - 60000;
+const landRepo = (over = {}) => ({ name: 'o/a', open: 2, oldest_s: 5400, blocker: 'tests/base FAIL', red_since: new Date(NOW - 5 * HR).toISOString(), rules: [], ...over });
+
+test('schema: a landing part is bounded, its lines are text, a malformed repo is dropped', () => {
+  const p = parseHostPush(push({ landing: { at: LAND_AT, repos: [landRepo({ rules: ['main: review required', 7], extra: 'x' }), { name: 'bad name\n', open: 1 }, landRepo({ name: 'o/b', red_since: 'never', open: -1 })] } }));
+  assert.deepEqual(p.landing, { at: LAND_AT, repos: [
+    { name: 'o/a', open: 2, oldest_s: 5400, blocker: 'tests/base FAIL', red_since: new Date(NOW - 5 * HR).toISOString(), rules: ['main: review required'] },
+    { name: 'o/b', open: 0, oldest_s: 5400, blocker: 'tests/base FAIL', red_since: null, rules: [] }] });
+  assert.equal(parseHostPush(push()).landing, null, 'a host without the door sends none');
+  assert.equal(parseHostPush(push({ landing: { repos: [] } })).landing, null, 'no read time: none');
+});
+
+test('registry: the landing rows are the freshest report of each repo, with the host that read it', () => {
+  const r = new Registry({ hosts: ['host-a', 'host-b'], now: () => NOW });
+  r.accept('host-a', parseHostPush(push({ landing: { at: LAND_AT - 1000, repos: [landRepo(), landRepo({ name: 'o/old' })] } })));
+  r.accept('host-b', parseHostPush(push({ landing: { at: LAND_AT, repos: [landRepo({ open: 5 })] } })));
+  assert.deepEqual(r.snapshot().landing.map((x) => [x.name, x.open, x.host, x.at]), [['o/a', 5, 'host-b', LAND_AT], ['o/old', 2, 'host-a', LAND_AT - 1000]]);
+});
+
+test('view: landing rows mark a tip red past 4 h and carry the age of the oldest PR', () => {
+  const v = landingView({ landing: [{ ...landRepo(), host: 'h', at: LAND_AT }, { ...landRepo({ name: 'o/b', red_since: new Date(NOW - HR).toISOString(), oldest_s: null, open: 0, blocker: null }), host: 'h', at: LAND_AT }] }, NOW);
+  assert.deepEqual(v.map((x) => [x.name, x.redLong, x.oldestMs, x.redMs]), [['o/a', true, 5400000, 5 * HR], ['o/b', false, null, HR]]);
+  assert.deepEqual(landingView({}, NOW), []);
+});
+
+test('host alerts: a landing tip red > 4 h and a blocking rule are sent once each, linked to the panel', async () => {
+  const { r, sent } = alerting();
+  const red = { id: 'land-0123456789ab', kind: 'landing-red', repo: 'o/a', since: new Date(NOW - 5 * HR).toISOString(), blocker: 'tests/base FAIL', url: 'https://evil.test' };
+  const rule = { id: 'land-0123456789ac', kind: 'landing-rule', repo: 'o/a', rule: 'main: required review blocks a normal merge' };
+  r.accept('host-a', parseHostPush(push({ seq: 1, alerts: [red, rule, { ...rule, id: 'land-bad', repo: 'x y' }] })));
+  r.accept('host-a', parseHostPush(push({ seq: 2, alerts: [red, rule] })));
+  assert.deepEqual(sent.map((a) => a.kind), ['landing-red', 'landing-rule']);
+  assert.equal(sent[0].url, undefined, 'a host never hands the bot a link');
+  assert.equal(alertText(sent[0], NOW), 'Landing tip red: o/a\nred for 5h 0m · tests/base FAIL');
+  assert.equal(alertText(sent[1], NOW), 'Merge blocked by a rule: o/a\nmain: required review blocks a normal merge');
+  const calls = [];
+  const notify = telegramNotifier({ token: '1:T', chatIds: [11], appUrl: 'https://dash.example/', now: () => NOW,
+    fetch: async (url, init) => { calls.push(JSON.parse(init.body)); return { status: 200, json: async () => ({ ok: true }) }; } });
+  await notify(sent[0]);
+  await notify({ kind: 'test' });
+  assert.deepEqual(calls[0].reply_markup, { inline_keyboard: [[{ text: 'Open Landing', web_app: { url: 'https://dash.example/#landing' } }]] });
+  assert.equal(calls[1].reply_markup, undefined, 'only a landing alert opens the panel');
+});
+
+test('config: the dashboard url reaches the Worker, so an alert can open the app', () => {
+  assert.equal(parseDashboardConfig({ botId: 1, hosts: {}, url: 'https://dash.example/' }).url, 'https://dash.example/');
+  assert.equal(parseDashboardConfig({ botId: 1, hosts: {}, url: 'http://x' }).url, null);
 });
