@@ -13,7 +13,7 @@ const MAX_CONFIG_BODY = 4096;   // one {key, value}
 export const REPORT_TTL_MS = 5 * 60000;
 
 /**
- * DASHBOARD_CONFIG (JSON): {botId, allowedUserIds, hosts: {machine: sha256}, ttlSeconds?,
+ * DASHBOARD_CONFIG (JSON): {botId, allowedUserIds, hosts: {machine: sha256}, url?, ttlSeconds?,
  * offlineAlertSeconds?, offlineAlertExclude?, alertLang?, initDataMaxAgeSeconds?, viewerSessionDays?, ratePerMinute?}. Malformed = throws: a gateway that cannot
  * authenticate anyone must fail loudly, not serve 401s.
  */
@@ -29,6 +29,8 @@ export function parseDashboardConfig(raw, publicKey = TELEGRAM_PUBLIC_KEY) {
     allowedUserIds: (c.allowedUserIds ?? []).map(Number).filter(Number.isSafeInteger),
     hosts,
     publicKey,
+    // The dashboard's own https origin: an alert's button opens the Mini App there (notify.mjs alertMarkup).
+    url: typeof c.url === 'string' && /^https:\/\/[^\s"<>]{1,200}$/.test(c.url) ? c.url : null,
     // A quiet host pushes only its heartbeat (60 s): three of them may pass before it reads Offline.
     ttlSeconds: c.ttlSeconds > 0 ? c.ttlSeconds : 180,
     // A host silent this long is alerted offline: well past ttlSeconds, so a restart or a network blip says nothing.

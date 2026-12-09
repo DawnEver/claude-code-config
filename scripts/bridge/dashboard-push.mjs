@@ -15,8 +15,8 @@ import { SCHEMA_VERSION } from '../shared/dashboard-schema.mjs';
 const MAX_ALERTS = 20;
 
 export class DashboardPush {
-  constructor({ url, hostToken, machine, sessions, accounts = () => [], forges = null, resources = () => null, config = () => null, onConfigChanges = () => [], everySeconds = 15, heartbeatSeconds = 60, log = () => {}, fetch = globalThis.fetch, timeoutMs = 5000, now = Date.now }) {
-    Object.assign(this, { url: `${url}/api/hosts/${machine}/snapshot`, hostToken, sessions, accounts, forges, resources, config, onConfigChanges, everySeconds, heartbeatSeconds, log, fetch, timeoutMs, now });
+  constructor({ url, hostToken, machine, sessions, accounts = () => [], forges = null, resources = () => null, landing = () => null, config = () => null, onConfigChanges = () => [], everySeconds = 15, heartbeatSeconds = 60, log = () => {}, fetch = globalThis.fetch, timeoutMs = 5000, now = Date.now }) {
+    Object.assign(this, { url: `${url}/api/hosts/${machine}/snapshot`, hostToken, sessions, accounts, forges, resources, landing, config, onConfigChanges, everySeconds, heartbeatSeconds, log, fetch, timeoutMs, now });
     this.sentKey = null;   // the last accepted snapshot minus seq and machine load
     this.sentAt = 0;
     this.bootAt = now();
@@ -38,8 +38,10 @@ export class DashboardPush {
     // The forge sources this host could read and the readings it owes (forges.mjs ForgeReader):
     // the gateway answers which to read next, so a source is read by one host per interval.
     this.sending = this.forges ? this.forges.outbox() : [];
+    const landing = this.landing();   // the landing report this host reads (landing.mjs), when it declares the door
     return { schemaVersion: SCHEMA_VERSION, bootAt: this.bootAt, seq: 0, sessions: this.sessions(accounts), accounts,
       ...(this.forges ? { forges: { sources: this.forges.ids(), readings: this.sending } } : {}), resources: this.resources(), config: this.config(), configResults: this.results,
+      ...(landing ? { landing } : {}),
       alerts: (this.alertsSending = this.alerts) };
   }
 
