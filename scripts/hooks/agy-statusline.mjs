@@ -42,10 +42,10 @@ async function main() {
   }
   let pools = {};
   try {
-    const [{ recordsQuota, usageArgs }, { ownPython }] = await Promise.all([import('../bridge/quota.mjs'), import('../shared/own-python.mjs')]);
+    const [{ recordsQuota, usageArgs, usageSpawnOptions }, { ownPython }] = await Promise.all([import('../bridge/quota.mjs'), import('../shared/own-python.mjs')]);
     // ai-lab reads the pools; it records them only on a host with a dashboard (the one reader of the series).
     const r = spawnSync(ownPython(), usageArgs('record', 'agy', '--json', ...(recordsQuota() ? [] : ['--dry-run'])),
-      { input: raw, encoding: 'utf8', timeout: 5000, windowsHide: true });
+      { ...usageSpawnOptions(), input: raw, encoding: 'utf8', timeout: 5000, windowsHide: true });
     pools = JSON.parse(r.stdout) ?? {};
   } catch { /* quota is optional */ }
   process.stdout.write(statusText(p, pools) + '\n');

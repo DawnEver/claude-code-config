@@ -37,14 +37,31 @@ export function sourceSha256(inputs) {
 
 /**
  * The ai-lab version installed for `python`, read from its `ai_lab-<v>.dist-info` directory
- * (venv layout: Scripts/python.exe -> Lib/site-packages, bin/python -> lib/python3.X/site-packages).
- * Null when none is found.
+ * (venv layout: Scripts/python.exe -> Lib/site-packages, bin/python -> lib/python3.X/site-packages), and in each
+ * directory a `.pth` file there names, as Python's `site` adds them (dev_lab.dev.dep publishes a venv that borrows
+ * an equal-keyed env's packages through `zz_borrowed_env.pth`). Null when none is found.
  */
 export function aiLabVersionOnDisk(python) {
   const root = dirname(dirname(python));
-  const sites = [join(root, 'Lib', 'site-packages')];
+  const own = [join(root, 'Lib', 'site-packages')];
   const lib = join(root, 'lib');
-  if (existsSync(lib)) for (const d of readdirSync(lib)) if (d.startsWith('python')) sites.push(join(lib, d, 'site-packages'));
+  if (existsSync(lib)) for (const d of readdirSync(lib)) if (d.startsWith('python')) own.push(join(lib, d, 'site-packages'));
+  const sites = [...own];
+  for (const site of own) {
+    if (!existsSync(site)) continue;
+    for (const pth of readdirSync(site).filter((d) => d.endsWith('.pth')).sort()) {
+      for (const line of readFileSync(join(site, pth), 'utf8').split(/\r?\n/)) {
+        const path = line.trim();
+        if (!path || path.startsWith('#')) continue;
+        if (/^import[ \t]/.test(path)) {
+          // An executed line: only `site.addsitedir('<dir>')` (dep's borrowed env) names a directory.
+          for (const m of path.matchAll(/addsitedir\(\s*(['"])((?:\\.|(?!\1).)*)\1\s*\)/g)) sites.push(m[2].replace(/\\(.)/g, '$1'));
+        } else {
+          sites.push(path);
+        }
+      }
+    }
+  }
   for (const site of sites) {
     if (!existsSync(site)) continue;
     const dist = readdirSync(site).find((d) => /^ai_lab-.+\.dist-info$/.test(d));

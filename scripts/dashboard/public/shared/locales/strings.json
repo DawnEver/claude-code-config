@@ -330,5 +330,16 @@
   "cal.weekdays": "Sun Mon Tue Wed Thu Fri Sat",
   "cal.months": "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec",
   "cal.day": "{day} {monthName}",
-  "cal.ampm": "{hm} {am?AM|PM}"
+  "cal.ampm": "{hm} {am?AM|PM}",
+  "alert.landing-red": "Landing tip red",
+  "alert.landing-rule": "Merge blocked by a rule",
+  "alert.detail.landingRed": "red for {for}{blocker? · {blocker}}",
+  "alert.open": "Open {panel}",
+  "alert.panel.landing": "Landing",
+  "landing.title": "Landing",
+  "landing.open": "{n} open",
+  "landing.oldest": "oldest {age}",
+  "landing.red": "red {age}",
+  "landing.clear": "nothing blocks",
+  "landing.read": "read {age} by {host}"
 }
