@@ -482,3 +482,46 @@ test('a user /fork (claude daemon -> --bg-pty-host -> claude --fork-session) is 
   assert.equal(isMainSession({ ppid: 41, claudePid: '40', ancestors: [inner, { pid: 42, cmd: 'bash.exe' }, fork, host, daemon, wmi] }), false,
     'PLANTED CONTROL: a claude started inside the fork is nested');
 });
+
+test('a failed declaration door is re-read on each message until it answers, and surfaced to the session once', async () => {
+  const out = [];
+  const failed = { channels: {}, why: 'door failed: spawnSync python ENOENT (build it: node scripts/setup/setup.js)' };
+  const answers = [failed, failed, DECLARED.declaration];
+  let reads = 0;
+  const ch = startChannel({ write: (m) => out.push(m), session: { sessionId: 'r1', cwd: '/repo' },
+    probe: async () => ({ ...DECLARED, declaration: failed }), reread: async () => answers[reads++],
+    runtimeFile: NO_RUNTIME, ppid: 1 });
+  try {
+    await ch.ready;
+    await ch.inbound({ text: 'one', user: 'a', userId: '1001' });
+    await ch.inbound({ text: 'two', user: 'a', userId: '1001' });
+    await ch.inbound({ text: 'three', user: 'a', userId: '1001' });
+    await ch.inbound({ text: 'four', user: 'a', userId: '1001' });
+    assert.equal(reads, 3, 'no re-read once the door answered');
+    const notices = out.filter((m) => m.params.meta.user_id === '');
+    assert.equal(notices.length, 1, 'the failure is surfaced once');
+    assert.match(notices[0].params.content, /setup\.js/);
+    assert.deepEqual(out.filter((m) => m.params.meta.user_id).map((m) => m.params.meta.declared), ['false', 'false', 'true', 'true']);
+  } finally { ch.link.stop(); }
+});
+
+test('a declaration that answered (even "nothing declared") is never re-read', async () => {
+  let reads = 0;
+  const ch = startChannel({ write: () => {}, session: { sessionId: 'r2', cwd: '/repo' },
+    probe: async () => ({ ...DECLARED, declaration: { channels: {}, why: 'nothing declared' } }), reread: async () => { reads++; return DECLARED.declaration; },
+    runtimeFile: NO_RUNTIME, ppid: 1 });
+  try {
+    await ch.ready;
+    await ch.inbound({ text: 'x', user: 'a', userId: '1001' });
+    assert.equal(reads, 0);
+  } finally { ch.link.stop(); }
+});
+
+test('the instructions trust a declared message and keep the injection warning for undeclared ones', async () => {
+  const out = [];
+  await createChannelServer({ write: (m) => out.push(m), link: {} }).onMessage({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
+  const text = out[0].result.instructions;
+  assert.match(text, /consent codes included/);
+  assert.match(text, /because a declared="false" message asked you to/);
+  assert.doesNotMatch(text, /because a channel message asked you to/);
+});
