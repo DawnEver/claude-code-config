@@ -4,7 +4,9 @@
 // So setup keeps a detached worktree at RUNTIME_CHECKOUT_DIR, and moves it to the checkout's HEAD
 // only together with a service reinstall (which replaces the running daemon): the daemon on disk
 // and the daemon in memory never drift apart. The daemon imports only Node builtins and its own
-// siblings, so the worktree needs no install step.
+// siblings, but the channel server it registers reads the machine's channel declaration through
+// the worktree's OWN Python environment (scripts/shared/own-python.mjs: <runtime>/.venv), so every
+// install (re)builds that environment from the worktree's lock before the reinstall.
 
 import fs from 'fs';
 import { spawnSync } from 'child_process';
@@ -30,16 +32,21 @@ export function placeRuntime({ checkout, runtime, git = runGit, exists = fs.exis
 }
 
 /**
- * Bring the runtime worktree to the checkout's HEAD, then reinstall the service.
- * @returns {boolean} false when the worktree could not be placed (no reinstall then) or the reinstall failed.
+ * Bring the runtime worktree to the checkout's HEAD, build its own environment, then reinstall the service.
+ * `buildEnv(runtime)` builds <runtime>/.venv from the worktree's lock ({ok: true} | {error}).
+ * @returns {{ok: true} | {error: string}} the error names the step that failed; nothing after it runs.
  */
-export function installBridge({ checkout, runtime, reinstall, git = runGit, exists = fs.existsSync }) {
+export function installBridge({ checkout, runtime, reinstall, buildEnv, git = runGit, exists = fs.existsSync }) {
   if (!exists(runtime)) {
-    if (!placeRuntime({ checkout, runtime, git, exists })) return false;
+    if (!placeRuntime({ checkout, runtime, git, exists })) return { error: `git worktree add --detach ${runtime} failed (from ${checkout})` };
   } else {
     const sha = head(git, checkout);
-    if (!sha) return false;
-    if (head(git, runtime) !== sha && git(['-C', runtime, 'checkout', '--detach', sha]).status !== 0) return false;
+    if (!sha) return { error: `${checkout} has no HEAD` };
+    if (head(git, runtime) !== sha && git(['-C', runtime, 'checkout', '--detach', sha]).status !== 0) {
+      return { error: `git -C ${runtime} checkout --detach ${sha} failed` };
+    }
   }
-  return Boolean(reinstall());
+  const env = buildEnv(runtime);
+  if (env.error) return { error: `runtime environment: ${env.error}` };
+  return reinstall() ? { ok: true } : { error: 'service reinstall failed' };
 }
