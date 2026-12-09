@@ -278,9 +278,18 @@ export class Registry {
     return [...byKey.values()].sort((a, b) => String(b.pushedAt).localeCompare(String(a.pushedAt)));
   }
 
+  /** Every family repo's landing row: the freshest report naming it (a repo two hosts read appears once), with that host. */
+  landing() {
+    const byName = new Map();
+    for (const [id, p] of this.hosts) {
+      for (const r of p?.landing?.repos ?? []) if (!byName.has(r.name) || byName.get(r.name).at < p.landing.at) byName.set(r.name, { ...r, host: id, at: p.landing.at });
+    }
+    return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
   snapshot() {
     return { schemaVersion: SCHEMA_VERSION, generatedAt: new Date(this.now()).toISOString(),
-      hosts: [...this.hosts.keys()].sort().map((id) => this.host(id)), accounts: this.accounts(), repos: this.repos(),
+      hosts: [...this.hosts.keys()].sort().map((id) => this.host(id)), accounts: this.accounts(), repos: this.repos(), landing: this.landing(),
       configKeys: configKeysMeta(), configLast: Object.fromEntries(this.configLast),
       configPending: [...this.changes.values()].map(({ id, key, value, at, host }) => ({ id, key, value, at: new Date(at).toISOString(), host: host ?? null })) };
   }

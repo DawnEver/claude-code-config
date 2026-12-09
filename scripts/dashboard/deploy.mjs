@@ -50,7 +50,7 @@ export function dashboardConfigFrom(bridge, allowlist) {
   const url = new URL(g.url ?? 'missing:');
   if (url.protocol !== 'https:' || url.pathname !== '/') throw new Error('bridge.dashboard.url must be an https origin');
   if (!allowlist.allowedUserIds.length) throw new Error(`no allowed user, nobody could open the dashboard: ${allowlist.why}`);
-  const config = { botId: g.botId, allowedUserIds: allowlist.allowedUserIds, hosts: g.hosts ?? {},
+  const config = { botId: g.botId, allowedUserIds: allowlist.allowedUserIds, hosts: g.hosts ?? {}, url: url.href,
     ...(g.offlineAlertSeconds ? { offlineAlertSeconds: g.offlineAlertSeconds } : {}), ...(g.offlineAlertExclude ? { offlineAlertExclude: g.offlineAlertExclude } : {}), ...(g.alertLang ? { alertLang: g.alertLang } : {}) };
   parseDashboardConfig(config);
   return { domain: url.hostname, config };
