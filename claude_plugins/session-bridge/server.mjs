@@ -200,7 +200,7 @@ export function createChannelServer({ write, link, declared = () => ({}), relay 
       const isDeclared = Boolean(id) && declared()[CHANNEL_SOURCE] === id;
       const dir = relay();
       if (isDeclared && dir && isCode(text)) {
-        let content = 'session-bridge: the declared user sent a consent code; it was handed to the consent relay (a grant waiting at READY, or one that says READY within its early hold, takes it). Do not write or repeat it.';
+        let content = 'session-bridge: the declared user sent a consent code; it was handed to the consent relay (a grant waiting at READY takes it; one sent more than ~25 s before READY is stale and discarded unsent). Do not write or repeat it.';
         try { dropCode(dir, text); } catch (e) { content = `session-bridge: the declared user sent a consent code, but the consent relay refused it (${e.message}); ask the user to send it again once the grant says READY.`; }
         notify('notifications/claude/channel', { content, meta: { user: String(user ?? ''), user_id: id, declared: 'true' } });
         return;
