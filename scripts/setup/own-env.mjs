@@ -9,7 +9,7 @@
 import fs from 'fs';
 import path from 'path';
 import { spawnSync } from 'child_process';
-import { OWN_ROOT } from '../shared/own-python.mjs';
+import { OWN_ROOT, ownPython } from '../shared/own-python.mjs';
 
 /** The dev-lab requirement, derived from `[tool.uv.sources] dev-lab` in <root>/pyproject.toml. */
 export function devLabSource({ root = OWN_ROOT } = {}) {
@@ -40,6 +40,22 @@ export function buildOwnEnv({ root = OWN_ROOT, run = spawnSync } = {}) {
     const lines = `${res.stdout || ''}\n${res.stderr || ''}`.split('\n').map((l) => l.trim()).filter(Boolean);
     const why = lines.find((l) => l.startsWith('REFUSED:')) || lines.pop() || `exit ${res.status}`;
     return { error: `python -m dev_lab.dev.dep --bootstrap ${root} failed: ${why}` };
+  }
+  return { ok: true };
+}
+
+/** The module every channel door imports: a built env that cannot import it is no env for the bridge. */
+export const DOOR_MODULE = 'dev_lab.dev.devhost';
+
+/** Build <root>'s env, then prove its interpreter imports DOOR_MODULE. @returns {{ok: true} | {error: string}} */
+export function buildDoorEnv({ root = OWN_ROOT, run = spawnSync, platform = process.platform } = {}) {
+  const built = buildOwnEnv({ root, run });
+  if (built.error) return built;
+  const python = ownPython({ root, platform });
+  const res = run(python, ['-c', `import ${DOOR_MODULE}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  if (res.error || res.status !== 0) {
+    const why = res.error ? res.error.message : (String(res.stderr || '').trim().split('\n').pop() || `exit ${res.status}`);
+    return { error: `${python} cannot import ${DOOR_MODULE} after the build: ${why} (the lock of ${root} must carry dev-lab; re-run node scripts/setup/setup.js)` };
   }
   return { ok: true };
 }

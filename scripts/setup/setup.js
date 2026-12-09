@@ -8,7 +8,7 @@ import { checkMacNotify } from './check-mac-notify.js';
 import { installCliWrappers } from './install-cli-wrappers.js';
 import { regenerateCodexArtifacts } from './inject-codex-providers.mjs';
 import { refreshProviderCache } from './provider-setup.mjs';
-import { buildOwnEnv } from './own-env.mjs';
+import { buildOwnEnv, buildDoorEnv } from './own-env.mjs';
 import { composeCodexConfigFile } from './codex-config-file.mjs';
 import { installCodexHooks } from './codex-hooks.mjs';
 import { installAgyConfig, installAgyStatusLine, installAgyPermissions, installAgyTrustedWorkspaces, agyInstalled } from './agy-config.mjs';
@@ -822,9 +822,15 @@ export function setup(options = {}) {
   if (bridge.botToken || bridge.dashboard) {
     console.log('\n--- Session bridge ---');
     // The runtime worktree moves to HEAD only together with the reinstall that replaces the daemon.
-    if (installBridge({ checkout: sourceDir, runtime: RUNTIME_CHECKOUT_DIR, reinstall: () => runAction('install', planService()) })) {
-      console.log(`OK    ${SERVICE_NAME} service installed from ${RUNTIME_CHECKOUT_DIR}`);
-    } else { console.log(`ERR   ${SERVICE_NAME} service install failed - see docs/bridge.md`); counters.errors++; }
+    // The channel server reads the declaration through the runtime worktree's own .venv, so it is built there too.
+    const installed = installBridge({ checkout: sourceDir, runtime: RUNTIME_CHECKOUT_DIR,
+      buildEnv: (root) => buildDoorEnv({ root }), reinstall: () => runAction('install', planService()) });
+    if (installed.ok) {
+      console.log(`OK    ${SERVICE_NAME} service installed from ${RUNTIME_CHECKOUT_DIR} (its .venv imports dev_lab.dev.devhost)`);
+    } else {
+      console.log(`ERR   ${SERVICE_NAME} install from ${RUNTIME_CHECKOUT_DIR} failed: ${installed.error} - fix it and re-run node scripts/setup/setup.js (docs/bridge.md)`);
+      counters.errors++;
+    }
     // ccc loads `server:session-bridge` as a channel; its registration lives in each config
     // dir's own .claude.json (scripts/shared/channel-server.mjs), so the repo path never syncs.
     const server = channelServerPath(RUNTIME_CHECKOUT_DIR);
