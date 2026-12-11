@@ -84,7 +84,9 @@ setup = [
     { uses = "actions/checkout@v4", with = { ref = "${{ env.HEAD_SHA }}", fetch-depth = 0 } },
     { uses = "actions/setup-node@v4", with = { node-version = 22 } },
     { name = "Install uv", uses = "astral-sh/setup-uv@v5", with = { enable-cache = true } },
-    { name = "Sync the environment", run = "uv sync --frozen --all-groups" },
+    # This list replaces dev-lab's base setup whole, so it keeps both family-Python steps (MACOS-INTERPRETER).
+    { name = "Install the macOS interpreter and its Tk", if = "${{ runner.os == 'macOS' }}", run = "@macos-python@" },
+    { name = "Sync the environment", run = "uv sync --frozen @python@ --all-groups" },
 ]
 
 # Deploys the dashboard Worker from main -- so from a promotion (docs/dashboard.md). Code only: the Worker's
