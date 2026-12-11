@@ -193,6 +193,26 @@ async function clocked(opts, extra = {}) {
   return { a, srv, clock, ev };
 }
 
+test('the account is re-read on its own clock, though quota pushes keep the quota fresh', async () => {
+  let email = 'old@example.com';
+  const beforeReply = (m, onMsg) => {
+    if (m.method !== 'account/read') return false;
+    setImmediate(() => onMsg(JSON.stringify({ id: m.id, result: { account: { type: 'chatgpt', email, planType: 'pro' } } })));
+    return true;
+  };
+  const { a, srv, clock } = await clocked({ beforeReply });
+  const reads = (method) => srv.calls.filter((c) => c.method === method).length;
+  assert.equal(a.account.email, 'old@example.com');
+  email = 'new@example.com';
+  clock.t += 6 * 60000;
+  srv.push('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary: { usedPercent: 30, windowDurationMins: 300, resetsAt: 9 } } });
+  await a.refresh();
+  assert.equal(a.account.email, 'new@example.com', 'a quota push does not hide a login change');
+  assert.equal(reads('account/rateLimits/read'), 2, 'a changed account re-reads its quota, so the new account is recorded');
+  await a.refresh();
+  assert.equal(reads('account/read'), 2, 'not re-read within 5 minutes');
+});
+
 test('a thread in systemError is released: down, and up again once it is used', async () => {
   const threads = { t1: { id: 't1', cwd: '/w', ephemeral: false, turns: [], status: { type: 'idle' }, updatedAt: 1000 } };
   const { a, srv, ev } = await clocked({ threads });

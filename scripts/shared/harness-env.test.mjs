@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
+import { tempDir } from './temp-dir.mjs';
 import path from 'node:path';
 import { identityNames, ownIdentityEnv } from './harness-env.mjs';
 
@@ -39,7 +39,7 @@ test('an unreadable table names its door', () => {
 });
 
 function fakeVenv(withBase) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ccc-venv-'));
+  const root = tempDir('ccc-venv-');
   const home = path.join(root, 'cpython-3.14.10');
   fs.mkdirSync(home);
   if (withBase) fs.writeFileSync(path.join(home, 'python.exe'), '');
