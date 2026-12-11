@@ -6,6 +6,8 @@
 // catalogue, read from the provider cache (provider-cache.mjs). A key is in the git credential
 // store (credential-key.mjs). The fields that used to carry those facts here are refused by name.
 
+import { readFileSync } from 'node:fs';
+
 /** Retired `providers.<name>` fields and where each fact lives now. */
 const RETIRED_PROVIDER_FIELDS = {
   url: "ai-lab's providers.toml (the provider cache)",
@@ -14,6 +16,22 @@ const RETIRED_PROVIDER_FIELDS = {
   models: "ai-lab's providers.toml `models`",
   apiKey: 'the git credential store (rerun setup to migrate it, or: python -m ai_lab.auth login <provider> --task session)',
 };
+
+const ENV_VAR_NAME = /^[A-Z_][A-Z0-9_]*$/;
+const TEMPLATE = new URL('../../claude_env_settings.template.json', import.meta.url);
+
+/** The template's value of providers.<provider>.<field>, or null when it has none. */
+function templateValue(provider, field) {
+  try { return JSON.parse(readFileSync(TEMPLATE, 'utf8')).providers?.[provider]?.[field] ?? null; } catch { return null; }
+}
+
+/** An error naming every *ApiKeyEnv rule of `provider` that is not an env var name, or null. */
+function keyEnvNameError(provider, rules) {
+  const bad = Object.entries(rules).filter(([f, v]) => f.endsWith('ApiKeyEnv') && !(typeof v === 'string' && ENV_VAR_NAME.test(v)));
+  if (!bad.length) return null;
+  return bad.map(([f, v]) => `providers.${provider}.${f} = ${JSON.stringify(v)} in claude_env_settings.json (or its .local override) is not an env var name (${ENV_VAR_NAME}); `
+    + `it names the variable the key goes into, not a secret -- set it to claude_env_settings.template.json's ${JSON.stringify(templateValue(provider, f))}`).join('; ');
+}
 
 /** An error naming every retired field still present in the merged settings, or null. */
 function retiredFieldsError(settings) {
@@ -45,6 +63,8 @@ export function resolveProvider({ provider, settings, readCache }) {
   if (!rules) return unknown;
   if (read.error) return { error: read.error, available };
   const row = read.cache.providers?.[provider];
+  const badName = keyEnvNameError(provider, rules);
+  if (badName) return { error: badName, available };
   if (!row) return { error: `provider ${provider} is not in the ai-lab catalogue (provider cache); add it to ai-lab's providers.toml, then rerun setup`, available };
   return { rules, row, available };
 }

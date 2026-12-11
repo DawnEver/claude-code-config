@@ -87,3 +87,9 @@ test('an unknown verb or missing argument prints the usage', () => {
   assert.match(runSettings(['frob'], { file: f.file }).err, /usage: .*get <dotted\.path>/s);
   assert.match(runSettings(['set', 'a'], { file: f.file }).err, /usage/);
 });
+
+test('get never redacts an *ApiKeyEnv: it holds an env var name, not a secret', () => {
+  const f = fixture({ providers: { deepseek: { claudeApiKeyEnv: 'ANTHROPIC_API_KEY', apiKey: 's' } } });
+  const out = JSON.parse(runSettings(['get', 'providers.deepseek'], { file: f.file }).out);
+  assert.deepEqual(out, { claudeApiKeyEnv: 'ANTHROPIC_API_KEY', apiKey: '<redacted>' });
+});
