@@ -6,7 +6,7 @@
 [project]
 name = "claude-code-config"
 version = "0"
-requires-python = ">=3.14,<3.15"  # dev-lab, which this env carries, requires >=3.14,<3.15
+requires-python = "==3.14.*"  # dev-lab, which this env carries, requires >=3.14,<3.15
 dependencies = []
 
 [tool.uv]
@@ -112,7 +112,6 @@ jobs.deploy.steps = [
 [tool.ruff]
 line-length = 120
 cache-dir = "output/cache/ruff"
-target-version = "py313"
 
 [tool.ruff.format]
 quote-style = "single"
