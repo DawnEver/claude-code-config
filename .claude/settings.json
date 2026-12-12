@@ -1,0 +1,232 @@
+{
+  "enabledPlugins": {
+    "rem@cc-market": false
+  },
+  "env": {
+    "MPLBACKEND": "Agg"
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "e=\"$CLAUDE_PROJECT_DIR/.claude/hooks/deny-commands.cjs\"; r=\"$CLAUDE_PROJECT_DIR/.claude/hooks/deny-rules.json\"; i=$(cat); if [ -f \"$e\" ] && [ -f \"$r\" ]; then printf %s \"$i\" | node \"$e\" \"$r\"; x=$?; [ $x = 0 ] && exit 0; w=\"the engine exited $x\"; else w=\"no engine at $e or no rules at $r\"; [ -f \"${e%.cjs}.js\" ] && w=\"$w (a stale .js engine predates the .cjs rename)\"; fi; printf %s \"$i\" | node -e 'let s=\"\";process.stdin.on(\"data\",(d)=>s+=d).on(\"end\",()=>{let c=\"\";try{c=String(JSON.parse(s).tool_input.command||\"\")}catch{}process.exit(/^(?![\\s\\S]*(?:[;&|<>`\\n\\r]|\\$\\())(?:node +(?:\"[^\"]*py\\.cjs\"|[^\\s\"]*py\\.cjs)|\"[^\"]*python[0-9.]*(?:\\.exe)?\"|[^\\s\"]*python[0-9.]*(?:\\.exe)?) +-m dev_lab\\.dev\\.(?:agent_guard --install|hook_adoption|famfiles|dep --(?:sync|bootstrap)|netverb -- git (?:fetch|pull --ff-only))(?: [^\\n\\r]*)?$/.test(c.trim())?0:1)})' && exit 0; echo \"agent-guard: $w -- refused (fail closed); repair: run each alone with node \\\"$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs\\\" (or the venv python): -m dev_lab.dev.netverb -- git pull --ff-only, then -m dev_lab.dev.dep --sync, then -m dev_lab.dev.agent_guard --install (installs the engine and renders its rules)\" >&2; exit 2",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "l=\"$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs\"; [ -f \"$l\" ] || { [ -f \"$l\" ] || { echo \"[hook] LAUNCHER-QUARANTINED: py.cjs absent (likely antivirus quarantine), so PreToolUse hooks did not run -- door: git restore .claude/hooks/py.cjs; ask IT for a Sophos exclusion\" >&2; exit 0; }; }; node \"$l\" -m dev_lab.dev.hookdispatch PreToolUse",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "l=\"$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs\"; [ -f \"$l\" ] || { [ -f \"$l\" ] || { echo \"[hook] LAUNCHER-QUARANTINED: py.cjs absent (likely antivirus quarantine), so PostToolUse hooks did not run -- door: git restore .claude/hooks/py.cjs; ask IT for a Sophos exclusion\" >&2; exit 0; }; }; node \"$l\" -m dev_lab.dev.hookdispatch PostToolUse",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "l=\"$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs\"; [ -f \"$l\" ] || { [ -f \"$l\" ] || { echo \"[hook] LAUNCHER-QUARANTINED: py.cjs absent (likely antivirus quarantine), so PostToolUseFailure hooks did not run -- door: git restore .claude/hooks/py.cjs; ask IT for a Sophos exclusion\" >&2; exit 0; }; }; node \"$l\" -m dev_lab.dev.hookdispatch PostToolUseFailure",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "l=\"$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs\"; [ -f \"$l\" ] || { [ -f \"$l\" ] || { echo \"[hook] LAUNCHER-QUARANTINED: py.cjs absent (likely antivirus quarantine), so UserPromptSubmit hooks did not run -- door: git restore .claude/hooks/py.cjs; ask IT for a Sophos exclusion\" >&2; exit 0; }; }; node \"$l\" -m dev_lab.dev.hookdispatch UserPromptSubmit",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "l=\"$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs\"; [ -f \"$l\" ] || { [ -f \"$l\" ] || { echo \"[hook] LAUNCHER-QUARANTINED: py.cjs absent (likely antivirus quarantine), so Stop hooks did not run -- door: git restore .claude/hooks/py.cjs; ask IT for a Sophos exclusion\" >&2; exit 0; }; }; node \"$l\" -m dev_lab.dev.hookdispatch Stop",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "l=\"$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs\"; [ -f \"$l\" ] || { [ -f \"$l\" ] || { echo \"[hook] LAUNCHER-QUARANTINED: py.cjs absent (likely antivirus quarantine), so SubagentStop hooks did not run -- door: git restore .claude/hooks/py.cjs; ask IT for a Sophos exclusion\" >&2; exit 0; }; }; node \"$l\" -m dev_lab.dev.hookdispatch SubagentStop",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "l=\"$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs\"; [ -f \"$l\" ] || { git -C \"$CLAUDE_PROJECT_DIR\" restore -- .claude/hooks/py.cjs 2>/dev/null && [ -f \"$l\" ] && echo \"[hook] restored py.cjs (likely antivirus quarantine)\" >&2; [ -f \"$l\" ] || { echo \"[hook] LAUNCHER-QUARANTINED: py.cjs absent (likely antivirus quarantine), so SessionStart hooks did not run -- door: git restore .claude/hooks/py.cjs; ask IT for a Sophos exclusion\" >&2; exit 0; }; }; node \"$l\" -m dev_lab.dev.hookdispatch SessionStart",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "allow": [
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.autodoors *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.branchprune delete *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.branchprune task *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.branchset *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.cloneremove *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.dep --bootstrap *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.famfiles *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.family check *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.family join *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge breakglass open *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge cancel-stuck *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge ci artifact *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge ci logs *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge issue close *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge issue comment *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge issue create *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge issue label *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge pr breakglass *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge pr close *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge pr close-landed *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge pr close-superseded *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge pr continue *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge pr create *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge pr draft *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge pr edit *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge pr hold *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge pr list *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge pr ready *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge pr release *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge pr retarget *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge queue *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge review again *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge review carry *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge review takeover *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge run show *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge security release *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge status list *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge sync *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.forge watch *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.hook_install --install *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.hpcaccount archive-clean *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.hpcaccount credential *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.hpcaccount deploy-fleet *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.hpcaccount drift *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.hpcaccount drift-fleet *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.hpcaccount forget *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.hpcaccount retention *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.integrate promote *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.netverb *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.opsserver *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.sshhold close *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.sshhold credential *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.sshhold open *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.sshhold run *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.sshhold status *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.stoprun *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.verify *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.dev.worktrees *)",
+      "Bash(.venv/Scripts/python.exe -m dev_lab.ops.consent grant *)",
+      "Bash(.venv/Scripts/python.exe -m lab_commons.desktop capture *)",
+      "Bash(.venv/Scripts/python.exe -m lab_commons.desktop controls *)",
+      "Bash(.venv/Scripts/python.exe -m lab_commons.desktop windows *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.autodoors *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.branchprune delete *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.branchprune task *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.branchset *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.cloneremove *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.dep --bootstrap *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.famfiles *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.family check *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.family join *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge breakglass open *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge cancel-stuck *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge ci artifact *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge ci logs *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge issue close *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge issue comment *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge issue create *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge issue label *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge pr breakglass *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge pr close *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge pr close-landed *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge pr close-superseded *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge pr continue *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge pr create *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge pr draft *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge pr edit *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge pr hold *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge pr list *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge pr ready *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge pr release *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge pr retarget *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge queue *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge review again *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge review carry *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge review takeover *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge run show *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge security release *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge status list *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge sync *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.forge watch *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.hook_install --install *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.hpcaccount archive-clean *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.hpcaccount credential *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.hpcaccount deploy-fleet *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.hpcaccount drift *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.hpcaccount drift-fleet *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.hpcaccount forget *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.hpcaccount retention *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.integrate promote *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.netverb *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.opsserver *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.sshhold close *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.sshhold credential *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.sshhold open *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.sshhold run *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.sshhold status *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.stoprun *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.verify *)",
+      "Bash(.venv/bin/python -m dev_lab.dev.worktrees *)",
+      "Bash(.venv/bin/python -m dev_lab.ops.consent grant *)",
+      "Bash(.venv/bin/python -m lab_commons.desktop capture *)",
+      "Bash(.venv/bin/python -m lab_commons.desktop controls *)",
+      "Bash(.venv/bin/python -m lab_commons.desktop windows *)",
+      "Bash(gh workflow disable *)",
+      "Bash(gh workflow enable *)",
+      "Bash(git -C * merge --ff-only *)",
+      "Bash(git merge --ff-only *)"
+    ]
+  }
+}
