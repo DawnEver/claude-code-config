@@ -287,3 +287,13 @@ test('a chosen local model drives every role', () => {
   for (const k of ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL',
     'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL']) assert.equal(env[k], 'qwen3-coder-30b-a3b', k);
 });
+
+test('an *ApiKeyEnv that is not an env var name (a redacted "<redacted>") refuses, naming the file and the template value', () => {
+  let asked = false;
+  const { error } = invoke({ providers: { deepseek: { claudeApiKeyEnv: '<redacted>' } } }, {},
+    { fetchKey: () => { asked = true; return { key: 'k' }; } });
+  assert.match(error, /providers\.deepseek\.claudeApiKeyEnv/);
+  assert.match(error, /claude_env_settings\.json/);
+  assert.match(error, /claude_env_settings\.template\.json.*"ANTHROPIC_API_KEY"/);
+  assert.equal(asked, false, 'no key is fetched for an invalid name');
+});

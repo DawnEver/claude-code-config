@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { ENV_SETTINGS_PATH } from '../shared/config.mjs';
+import { isSecretName, REDACTED } from '../shared/secret-name.mjs';
 import { writeFileAtomic } from '../setup/codex-config-file.mjs';
 
 const DOOR = 'node scripts/settings/settings.mjs';
@@ -27,13 +28,12 @@ const USAGE = `usage: ${DOOR}
   remove <dotted.path> <json>
   replace <dotted.path> <old-json> <new-json>`;
 const ARITY = { get: 1, set: 2, add: 2, remove: 2, replace: 3 };
-const SECRET = /token|secret|key|password/i;
 
 const hash = (text) => createHash('sha256').update(text).digest('hex');
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 function redact(value, keyName = '') {
-  if (SECRET.test(keyName)) return '<redacted>';
+  if (isSecretName(keyName)) return REDACTED;
   if (Array.isArray(value)) return value.map((v) => redact(v));
   if (value && typeof value === 'object') {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redact(v, k)]));

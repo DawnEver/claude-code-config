@@ -84,3 +84,11 @@ test('a non-JSON kept copy is scrubbed by secret-named lines', async () => {
   assert.ok(!out.includes('sk-planted') && !out.includes('"t"'));
   assert.match(out, /model = "m"/);
 });
+
+test('a kept copy keeps *ApiKeyEnv names: they name env vars, not secrets', async () => {
+  const { scrubSecrets } = await import('./setup.js');
+  const text = JSON.stringify({ providers: { deepseek: { claudeApiKeyEnv: 'ANTHROPIC_API_KEY', codexApiKeyEnv: 'DEEPSEEK_API_KEY', apiKey: 'sk-x' } } });
+  assert.deepEqual(JSON.parse(scrubSecrets(text)).providers.deepseek,
+    { claudeApiKeyEnv: 'ANTHROPIC_API_KEY', codexApiKeyEnv: 'DEEPSEEK_API_KEY', apiKey: '<redacted>' });
+  assert.match(scrubSecrets('codex_api_key_env = "DEEPSEEK_API_KEY"\n'), /DEEPSEEK_API_KEY/);
+});

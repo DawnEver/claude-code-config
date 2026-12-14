@@ -13,6 +13,7 @@ import { composeCodexConfigFile } from './codex-config-file.mjs';
 import { installCodexHooks } from './codex-hooks.mjs';
 import { installAgyConfig, installAgyStatusLine, installAgyPermissions, installAgyTrustedWorkspaces, agyInstalled } from './agy-config.mjs';
 import { isMain } from '../shared/is-main.mjs';
+import { isSecretName, REDACTED } from '../shared/secret-name.mjs';
 import { readMarketDir } from '../shared/market-dir.mjs';
 import { readMachineRepos } from '../shared/machine-repos.mjs';
 import { resolveCodexHome } from '../shared/codex-home.mjs';
@@ -361,8 +362,6 @@ export function linkEntry(srcPath, destPath, link, replace) {
   return { status: 'link', kind, notes };
 }
 
-const SECRET_NAME = /token|secret|password|passwd|credential|api[_-]?key|auth|^key$|_key$|-key$|bearer|cookie/i;
-export const REDACTED = '<redacted>';
 
 /**
  * A config text with every secret-named value replaced by REDACTED, so a kept backup never holds
@@ -374,7 +373,7 @@ export function scrubSecrets(text) {
   let redacted = false;
   const walk = (v, secret) => {
     if (Array.isArray(v)) return v.map((x) => walk(x, secret));
-    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, secret || SECRET_NAME.test(k))]));
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, secret || isSecretName(k))]));
     if (!secret || v === null || typeof v === 'boolean') return v;
     redacted = true;
     return REDACTED;
@@ -384,7 +383,7 @@ export function scrubSecrets(text) {
     return redacted ? `${JSON.stringify(scrubbed, null, 2)}\n` : text;
   } catch { /* not JSON */ }
   return text.replace(/^(\s*["']?([\w.-]+)["']?\s*[=:]\s*)(.+)$/gm,
-    (line, head, name) => (SECRET_NAME.test(name) ? `${head}"${REDACTED}"` : line));
+    (line, head, name) => (isSecretName(name) ? `${head}"${REDACTED}"` : line));
 }
 
 export function linkSourceRoot(link, { repoRoot = sourceDir, syncDir = repoRoot, claudeRoot = claudeDir } = {}) {

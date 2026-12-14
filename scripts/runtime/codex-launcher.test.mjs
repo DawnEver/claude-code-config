@@ -212,3 +212,9 @@ test('a chosen local model is codex --model', () => {
   const { args } = invoke({}, {}, { provider: 'llamacpp', model: 'qwen3-coder-30b-a3b' });
   assert.equal(args[args.indexOf('--model') + 1], 'qwen3-coder-30b-a3b');
 });
+
+test('a codexApiKeyEnv that is not an env var name refuses, naming the file and the template value', () => {
+  const { error } = invoke({ providers: { deepseek: { codexApiKeyEnv: '<redacted>' } } });
+  assert.match(error, /providers\.deepseek\.codexApiKeyEnv/);
+  assert.match(error, /claude_env_settings\.template\.json.*"DEEPSEEK_API_KEY"/);
+});
