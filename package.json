@@ -11,6 +11,7 @@
     "bridge:install": "node scripts/bridge/install-service.mjs install",
     "bridge:uninstall": "node scripts/bridge/install-service.mjs uninstall",
     "bridge:status": "node scripts/bridge/install-service.mjs status",
+    "bridge:restart": "node scripts/bridge/channel-fronts.mjs restart",
     "dashboard": "node scripts/dashboard/deploy.mjs",
     "usage": "node scripts/usage/query.mjs",
     "test:e2e": "node --test scripts/dashboard/e2e.spec.mjs"

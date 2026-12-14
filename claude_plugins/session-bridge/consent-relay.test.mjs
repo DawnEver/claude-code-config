@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
 import path from 'path';
-import { createChannelServer, startChannel } from './server.mjs';
+import { createChannelServer, startChannel } from './channel.mjs';
 import { isCode, dropCode, readRelayDir, waitingText, watchWaiting, RELAY_DOOR } from './consent-relay.mjs';
 import { tempDir } from '../../scripts/shared/temp-dir.mjs';
 

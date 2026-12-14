@@ -192,6 +192,20 @@ token in `runtime.json`):
   server on plain Node) stays connected for the life of the session:
   `register {token, sessionId, cwd}` (`sessionId` = `CLAUDE_CODE_SESSION_ID`, so `--resume`
   re-attaches), then `reply`, `permission_request`.
+  The process Claude Code spawns is a thin, stable **front** (`server.mjs`): it owns the
+  stdio pipe and the MCP protocol state (initialize, capabilities, instructions, tools/list) for
+  the session's life and supervises a forked **worker** (`channel.mjs`) holding the bridge logic
+  (daemon link, declaration, tagging). A dead stdio pipe can only be reattached by `/mcp` in the
+  session, so nothing that changes lives in the front: it restarts the worker, keeping the MCP
+  session, when the worker crashes (backoff 0.5 s .. 60 s; a third failure in a row is named, with
+  its cause and door, in `channel-<front pid>.log` and as a channel notice), when the hash of the
+  worker's import closure changes on disk (polled every 10 s), when the machine's declaration
+  changes (re-read every 5 min), or on `bridge restart`. Each front registers its control
+  address (a named pipe on Windows, a unix socket elsewhere) in `~/.claude/bridge/fronts/`; a seat
+  restarts every worker itself with `node scripts/bridge/channel-fronts.mjs restart [--session <id> | --all]`
+  (`npm run bridge:restart`), which prints each new worker's pid, code hash and declaration
+  (`status` prints the same without restarting). A channel started before the front existed is
+  not registered: `/mcp` reconnect in that session, once, moves it onto a front.
   Inbound Telegram text arrives in the session as a `<channel source="session-bridge">`
   event. Its socket closing is `down` — the only end signal: one channel is one `claude`
   process, and the socket closes exactly when that process exits.
