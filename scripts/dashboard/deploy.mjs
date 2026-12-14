@@ -104,7 +104,7 @@ function usageDb() {
 const sqlText = (v) => `'${String(v).replace(/'/g, "''")}'`;
 
 /**
- * The backfill's UPDATEs for the stored (agent, model) pairs still 'unknown', by `resolve` (turn-provider.mjs):
+ * The backfill's UPDATE statements for the stored (agent, model) pairs still 'unknown', by `resolve` (turn-provider.mjs):
  * a pair that resolves to 'unknown' again is left as it is. Each UPDATE moves its rows' usage_hours share (migration 0007).
  */
 export const providerBackfillSql = (pairs, resolve) => pairs
