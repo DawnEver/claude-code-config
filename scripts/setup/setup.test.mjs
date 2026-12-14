@@ -30,14 +30,15 @@ const fakeHome = () => {
 
 test('parseSetupArgs: reads the flags setup understands', () => {
   assert.deepEqual(parseSetupArgs(['--replace']), {
-    replace: true, initSyncDir: false, syncDir: undefined, syncDirFlagPresent: false,
+    check: false, replace: true, initSyncDir: false, syncDir: undefined, syncDirFlagPresent: false,
     machine: undefined, machineFlagPresent: false,
   });
   assert.deepEqual(parseSetupArgs(['--sync-dir', '/x', '--init-sync-dir']), {
-    replace: false, initSyncDir: true, syncDir: '/x', syncDirFlagPresent: true,
+    check: false, replace: false, initSyncDir: true, syncDir: '/x', syncDirFlagPresent: true,
     machine: undefined, machineFlagPresent: false,
   });
   assert.equal(parseSetupArgs(['-r']).replace, true);
+  assert.equal(parseSetupArgs(['--check']).check, true);
 });
 
 test('parseSetupArgs: --machine <NAME>', () => {
@@ -348,4 +349,27 @@ test('every payload name at the repo root is gitignored and none is tracked', ()
   assert.throws(() => execFileSync('git', ['check-ignore', '-q', '--no-index', 'package.json'], { cwd: repo, stdio: 'pipe' }));
   const tracked = execFileSync('git', ['ls-files', '--', ...names], { cwd: repo, encoding: 'utf8' });
   assert.equal(tracked.trim(), '');
+});
+
+test('checkHarnessConfig: agrees after a render, DRIFTs (false) on a hand edit, writes nothing', async () => {
+  const { checkHarnessConfig } = await import('./setup.js');
+  const { composeCodexConfigFile } = await import('./codex-config-file.mjs');
+  const { tempDir } = await import('../shared/temp-dir.mjs');
+  const syncDir = tempDir('check-sync-'), dir = tempDir('check-codex-');
+  fs.writeFileSync(path.join(syncDir, 'codex_config.toml'), '[features]\nremote_control = true\n');
+  fs.writeFileSync(path.join(syncDir, 'claude_env_settings.json'), '{}');
+  const hostInputs = { machine: 'WS9', model: 'm', providers: null, remoteControl: false, why: null };
+  composeCodexConfigFile({ syncDir, envSettingsPath: path.join(syncDir, 'claude_env_settings.json'), codexDir: dir, hostInputs, readCache: () => ({ cache: null }) });
+  const lines = [];
+  const scriptsDir = tempDir('check-scripts-');
+  const { installCodexHooks } = await import('./codex-hooks.mjs');
+  installCodexHooks({ codexDir: dir, scriptsDir });
+  assert.equal(checkHarnessConfig({ syncDir, dir, hostInputs, scriptsDir, readCache: () => ({ cache: null }), log: l => lines.push(l) }), true, lines.join('\n'));
+  const target = path.join(dir, 'config.toml');
+  fs.writeFileSync(target, fs.readFileSync(target, 'utf8').replace('remote_control = false', 'remote_control = true'));
+  const before = fs.readFileSync(target, 'utf8');
+  lines.length = 0;
+  assert.equal(checkHarnessConfig({ syncDir, dir, hostInputs, scriptsDir, readCache: () => ({ cache: null }), log: l => lines.push(l) }), false);
+  assert.match(lines.join('\n'), /DRIFT[\s\S]*- remote_control = true[\s\S]*\+ remote_control = false/);
+  assert.equal(fs.readFileSync(target, 'utf8'), before);
 });

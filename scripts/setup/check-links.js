@@ -92,6 +92,7 @@ export function checkLinks() {
       envSettingsPath: path.join(syncDir, 'claude_env_settings.json'),
       codexDir,
     });
+    for (const why of codex.refusals ?? []) warnings.push(`~/.codex/config.toml: ${why}`);
     if (codex.status === 'written' && codex.changed) repaired.push('~/.codex/config.toml (recomposed)');
     else if (codex.status === 'unreadable') warnings.push('codex_config.toml: sync payload not readable (cloud placeholder?)');
     else if (codex.status === 'unsafe') warnings.push(`codex_config.toml: ${codex.error.message}`);

@@ -34,6 +34,8 @@ import { inspectProtectedPluginCaches, inspectPluginCacheLock } from './update-c
 import { withoutRetiredCodexRootKey, rootCodexModel, codexAgentThreads } from './codex-config-compose.mjs';
 import { CODEX_LANE_WIDTH, CODEX_MAX_THREADS } from '../shared/codex-agents.mjs';
 import { CODEX_DEFAULT_MODEL } from '../shared/codex-model.mjs';
+import { readHostInputs } from '../shared/host-inputs.mjs';
+import { checkCodexConfigFile } from './codex-config-file.mjs';
 import { SYNC_PAYLOAD_FILES } from '../shared/sync-dir.mjs';
 import { hooksDrift } from './settings-hooks.mjs';
 import { readMachineName, MACHINE_PATH, MACHINE_FIX_CMD } from '../shared/machine.mjs';
@@ -564,22 +566,36 @@ export function checkRetiredCodexRootKey({ configPath = path.join(codexDir, 'con
     'fix: node scripts/setup/setup.js (recompose this host config; shared payload remains unchanged)')];
 }
 
-// The default Codex model is declared once (scripts/shared/codex-model.mjs). Read-only: a
-// composed host file stating another model is stale (setup recomposes it); a synced payload
-// stating one carries a dead second statement the composition overrides.
-export function checkCodexModel({ configPath = path.join(codexDir, 'config.toml'), payloadPath = null } = {}) {
+// The host's Codex model is declared once: hosts-config [harness] codex_model, else the repo default
+// (scripts/shared/codex-model.mjs). Read-only: a composed host file stating another model is stale (setup
+// recomposes it); a synced payload stating one carries a dead second statement the composition overrides.
+export function checkCodexModel({ configPath = path.join(codexDir, 'config.toml'), payloadPath = null, model = CODEX_DEFAULT_MODEL } = {}) {
   const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
   const out = [];
   const host = read(configPath);
-  const hostModel = host === null ? CODEX_DEFAULT_MODEL : rootCodexModel(host);
-  if (hostModel !== CODEX_DEFAULT_MODEL) out.push(finding('FAIL', 'codex-model',
-    `${configPath} states model ${hostModel ?? '(none)'}; the declared default is ${CODEX_DEFAULT_MODEL}`,
-    'fix: node scripts/setup/setup.js (recomposes the host config from scripts/shared/codex-model.mjs)'));
+  const hostModel = host === null ? model : rootCodexModel(host);
+  if (hostModel !== model) out.push(finding('FAIL', 'codex-model',
+    `${configPath} states model ${hostModel ?? '(none)'}; the declared model is ${model}`,
+    'fix: node scripts/setup/setup.js (recomposes the host config from the host declaration / scripts/shared/codex-model.mjs)'));
   const payload = payloadPath && read(payloadPath);
   const pinned = payload ? rootCodexModel(payload) : null;
   if (pinned) out.push(finding('WARN', 'codex-model',
-    `${payloadPath} states model ${pinned}; composition overrides it with ${CODEX_DEFAULT_MODEL} (scripts/shared/codex-model.mjs)`,
-    'the line is dead: delete it from the synced payload, or change scripts/shared/codex-model.mjs to move the default'));
+    `${payloadPath} states model ${pinned}; composition overrides it with ${model}`,
+    'the line is dead: delete it from the synced payload; a host model is declared in hosts-config [harness] codex_model'));
+  return out;
+}
+
+// The live ~/.codex/config.toml is a render (codex-config-file.mjs): any line outside its machine-local
+// sections that differs from the render is drift -- a hand edit, or a render setup has not run since.
+export function checkCodexConfigDrift({ check = () => checkCodexConfigFile({ syncDir: getSyncDir(), codexDir,
+  envSettingsPath: path.join(HOME, '.claude', 'claude_env_settings.json') }) } = {}) {
+  let r;
+  try { r = check(); } catch (err) { return [finding('WARN', 'codex-config-drift', `could not render ~/.codex/config.toml: ${err.message}`, 'fix: node scripts/setup/setup.js --check')]; }
+  const out = (r.refusals ?? []).map(why => finding('FAIL', 'codex-config-policy', why, 'fix: the named hosts-config row, then node scripts/setup/setup.js'));
+  if (r.hostWhy) out.push(finding('WARN', 'codex-host-inputs', r.hostWhy, 'until declared, the render uses the repo defaults'));
+  if (r.status === 'drift') out.push(finding('FAIL', 'codex-config-drift',
+    `${r.target} differs from its render in ${r.diff.length} line(s): ${r.diff.slice(0, 4).join(' | ')}`,
+    'fix: node scripts/setup/setup.js (re-renders it); see the full diff with node scripts/setup/setup.js --check'));
   return out;
 }
 
@@ -776,6 +792,8 @@ export function cachedContentChecks({ cacheFile = CONTENT_CACHE_FILE, fingerprin
 // `market` is this machine's declared cc-market checkout (shared/market-dir.mjs); a test home has none.
 export function runChecks({ syncDir = getSyncDir(), repoRoot = sourceDir, home = HOME, contentCache = null,
   market = home === HOME ? readMarketDir() : { dir: null, why: null } } = {}) {
+  let inputs;
+  const hostInputs = () => (inputs ??= readHostInputs());
   const settingsPath = path.join(syncDir, 'claude_settings.json');
   let settings = null;
   try { settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8')); } catch { /* reported by checkPayloadShape */ }
@@ -820,7 +838,10 @@ export function runChecks({ syncDir = getSyncDir(), repoRoot = sourceDir, home =
       configPath: path.join(home === HOME ? codexDir : path.join(home, '.codex'), 'config.toml') }),
     ...checkRetiredCodexRootKey({ configPath: path.join(home === HOME ? codexDir : path.join(home, '.codex'), 'config.toml') }),
     ...checkCodexModel({ configPath: path.join(home === HOME ? codexDir : path.join(home, '.codex'), 'config.toml'),
-      payloadPath: syncDir ? path.join(syncDir, 'codex_config.toml') : null }),
+      payloadPath: syncDir ? path.join(syncDir, 'codex_config.toml') : null,
+      model: (home === HOME ? hostInputs().model : null) ?? CODEX_DEFAULT_MODEL }),
+    ...(home === HOME && syncDir ? checkCodexConfigDrift({ check: () => checkCodexConfigFile({ syncDir, codexDir,
+      envSettingsPath: path.join(home, '.claude', 'claude_env_settings.json'), hostInputs: hostInputs() }) }) : []),
     ...checkCodexAgentWidth({ configPath: path.join(home === HOME ? codexDir : path.join(home, '.codex'), 'config.toml') }),
   ];
 }
