@@ -142,9 +142,20 @@ function readState(file) {
   }
 }
 
+// Windows answers EPERM/EACCES/EBUSY (not EEXIST) while another process holds or is deleting the
+// file: a lock just released, a state file a reader has open. That is contention, never a reason to
+// give up (CI 2026-12-14: 7 of 8 parallel updates kept, one lost to an EPERM on the lock).
+const BUSY = new Set(['EEXIST', 'EPERM', 'EACCES', 'EBUSY']);
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
 function writeState(file, state) {
   const tmp = `${file}.${process.pid}.tmp`;
-  try { fs.writeFileSync(tmp, JSON.stringify(state), { flag: 'wx', mode: 0o600 }); fs.renameSync(tmp, file); }
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(state), { flag: 'wx', mode: 0o600 });
+    for (let attempt = 0; ; attempt++) {
+      try { fs.renameSync(tmp, file); break; } catch (e) { if (!BUSY.has(e.code) || attempt >= 100) throw e; pause(5); }
+    }
+  }
   finally { try { fs.unlinkSync(tmp); } catch { /* renamed or absent */ } }
 }
 
@@ -157,12 +168,12 @@ function transaction(file, fn) {
   for (let attempt = 0; attempt < 600; attempt++) {
     try { fd = fs.openSync(lock, 'wx', 0o600); fs.writeFileSync(fd, String(process.pid)); break; }
     catch (e) {
-      if (e.code !== 'EEXIST') return null;
+      if (!BUSY.has(e.code)) return null;
       // Never break another invocation's lock by PID. Between reading an old
       // owner and unlinking, that owner can release and a new one can acquire:
       // deleting the replacement lock loses updates. Abandoned locks fail open;
       // state is per transient execution thread, not a shared security boundary.
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+      pause(5);
     }
   }
   if (fd === undefined) return null;

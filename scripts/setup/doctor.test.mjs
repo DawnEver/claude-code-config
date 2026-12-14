@@ -360,6 +360,7 @@ test('a retired Codex plugin cache is reported without flagging current plugins'
   assert.equal(out.length, 1);
   assert.equal(out[0].id, 'codex-plugin-orphan-cache');
   assert.match(out[0].title, /takeover/);
+  assert.match(out[0].detail, /prune-cache-hook\.js --orphans --apply/);
 });
 
 test('project-scoped plugin installs are not reported as globally dormant', () => {
@@ -731,4 +732,23 @@ test('treeFingerprint changes when a dirty file is edited again', () => {
   fs.writeFileSync(f, 'two-longer');
   assert.notEqual(treeFingerprint(root), dirty, 'same status line, new content');
   assert.equal(treeFingerprint(path.join(root, 'nope')), null);
+});
+
+test('codex-config-drift: a drifted render FAILs naming the lines, a policy refusal FAILs, agreement is silent', async () => {
+  const { checkCodexConfigDrift } = await import('./doctor.js');
+  assert.deepEqual(checkCodexConfigDrift({ check: () => ({ status: 'agrees', diff: [], refusals: [], hostWhy: null }) }), []);
+  const [drift] = checkCodexConfigDrift({ check: () => ({ status: 'drift', target: '/c/config.toml',
+    diff: ['- remote_control = true', '+ remote_control = false'], refusals: [], hostWhy: null }) });
+  assert.deepEqual([drift.level, drift.id], ['FAIL', 'codex-config-drift']);
+  assert.match(drift.title, /remote_control = true/);
+  const [refused] = checkCodexConfigDrift({ check: () => ({ status: 'agrees', diff: [], refusals: ['REMOTE-CONTROL-OFF: x'], hostWhy: null }) });
+  assert.deepEqual([refused.level, refused.id], ['FAIL', 'codex-config-policy']);
+});
+
+test('checkCodexModel compares against the host-declared model', () => {
+  const dir = tempDir('doctor-model-host-');
+  const configPath = path.join(dir, 'config.toml');
+  fs.writeFileSync(configPath, 'model = "host-model"\n');
+  assert.deepEqual(checkCodexModel({ configPath, model: 'host-model' }), []);
+  assert.equal(checkCodexModel({ configPath }).length, 1);
 });

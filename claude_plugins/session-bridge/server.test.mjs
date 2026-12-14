@@ -6,7 +6,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { protocolAnswer, sessionIdentity, pruneChannelLogs, codeHash, startFront } from './server.mjs';
-import { reachFronts, listFronts, describe } from '../../scripts/bridge/channel-fronts.mjs';
+import { reachFronts, listFronts, describe, controlAddress, answers } from '../../scripts/bridge/channel-fronts.mjs';
 import { tempDir } from '../../scripts/shared/temp-dir.mjs';
 
 const until = async (fn, ms = 8000) => {
@@ -162,4 +162,25 @@ test('a worker that keeps failing is named with its cause and door, never tagged
     assert.equal(out.filter((m) => m.method === 'notifications/claude/channel').length, 1, 'surfaced once per streak');
     assert.match((await call()).content[0].text, /bridge worker is restarting|Delivery unconfirmed/, 'a call while it fails is answered, not lost');
   } finally { front.stop(); }
+});
+
+test('two fronts in one process get distinct short control addresses, both register and both are reached', async () => {
+  // A long registry dir (like a CI temp root) once truncated both sockets to one path on macOS.
+  const registryDir = path.join(tempDir('sb-fronts-long-'), 'x'.repeat(80));
+  const a = rig({ registryDir });
+  const b = rig({ registryDir });
+  try {
+    await Promise.all([a.front.listening, b.front.listening]);
+    await until(() => a.front.status().ready && b.front.status().ready);
+    const entries = listFronts(registryDir);
+    assert.equal(entries.length, 2, 'both fronts registered');
+    assert.notEqual(entries[0].address, entries[1].address);
+    for (const e of entries) {
+      assert.ok(Buffer.byteLength(e.address) < 100, `short enough for any unix socket: ${e.address}`);
+      assert.ok(await answers(e.address), 'a live listener answers');
+    }
+    const results = await reachFronts({ dir: registryDir, op: 'status', timeoutMs: 15000 });
+    assert.equal(results.filter((r) => r.reply?.workerPid).length, 2, 'both reached');
+  } finally { a.front.stop(); b.front.stop(); }
+  assert.equal(await answers(controlAddress('nobody-0')), false, 'nothing answers on an address no front holds');
 });
