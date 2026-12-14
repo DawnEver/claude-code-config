@@ -620,7 +620,7 @@ test('store: the daily series splits by platform, so a DeepSeek turn under Claud
   assert.deepEqual(r.daily.map((d) => [d.day, d.platform]), [['2026-10-21', 'claude'], ['2026-10-21', 'deepseek']]);
 });
 
-// Migration 0007 stores every earlier turn as 'unknown'; the backfill's UPDATEs (the same resolution) move
+// Migration 0007 stores every earlier turn as 'unknown'; the backfill's UPDATE statements (the same resolution) move
 // each row's usage_hours share to its provider through the triggers.
 test('provider backfill: one UPDATE per resolvable stored pair, and usage_hours follows it', async () => {
   const { providerBackfillSql } = await import('../dashboard/deploy.mjs');

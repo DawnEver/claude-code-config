@@ -51,7 +51,7 @@ What agy supports (its bundled `agy-customizations` docs `hooks.md` / `rules.md`
 - Approval: `settings.json` `toolPermission` (`request-review` default, `always-proceed`, `strict`), `agentMode`
   (`auto` default), `permissions` rules (`command(...)`, `mcp(server/tool)`, `read_url(*)`, ...), and the
   session flag `--dangerously-skip-permissions`. A PreToolUse hook's `decision` is `allow` (runs, no prompt),
-  `deny`, `ask` (prompts; honours "Always allow") or `force_ask`.
+  `deny`, `ask` (prompts; honors "Always allow") or `force_ask`.
 - Trust: `trustedWorkspaces` lists the folders whose workspace customizations (`.agents/hooks.json`,
   skills, plugins) load without the trust dialog.
 - Instructions: `GEMINI.md` / `AGENTS.md` from the cwd up to the repository root, the global
