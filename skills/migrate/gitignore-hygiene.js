@@ -3,7 +3,7 @@
 import fs from 'fs';
 import path from 'path';
 import readline from 'readline';
-import { execFileSync } from 'child_process';
+import { execFileSync } from '../../scripts/shared/child-process.mjs';
 
 const REPO_SKIP_DIRS = new Set(['node_modules', '.git', 'dist']);
 

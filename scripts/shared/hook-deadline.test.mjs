@@ -1,7 +1,7 @@
 // A hook that hangs ends itself at its deadline and leaves no child behind -- REAL processes, planted hangs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn } from './child-process.mjs';
 import { fileURLToPath } from 'node:url';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -25,7 +25,7 @@ function hang(args) {
 
 // The planted hook: owns a sleeping child, prints its pid, arms a 1.5 s deadline, then waits on stdin forever.
 const PLANTED = `
-import { spawn } from 'node:child_process';
+import { spawn } from './child-process.mjs';
 import { armDeadline, own } from '${MODULE}';
 const child = own(spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'],
   { stdio: 'ignore', detached: process.platform !== 'win32', windowsHide: true }));

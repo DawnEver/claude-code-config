@@ -6,7 +6,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import crypto from 'crypto';
-import { execFileSync, spawn } from 'child_process';
+import { execFileSync, spawn } from '../shared/child-process.mjs';
 import { isMain } from '../shared/is-main.mjs';
 import { readMergedEnvSettings, ENV_SETTINGS_PATH } from '../shared/config.mjs';
 

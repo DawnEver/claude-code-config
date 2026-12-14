@@ -4,7 +4,7 @@
 // The channel server tags inbound messages with it; the bridge daemon and the dashboard derive
 // their sender allowlist from it.
 
-import { spawnSync } from 'child_process';
+import { spawnSync } from './child-process.mjs';
 import { ownPython } from './own-python.mjs';
 
 /** The session bridge's channel source, as the machine declaration names it. */

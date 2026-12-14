@@ -9,7 +9,7 @@
 // the API key through the provider's `env_key` env var, and the model is a
 // `--model` CLI flag (no env var exists).
 
-import { execFileSync } from 'child_process';
+import { execFileSync } from '../shared/child-process.mjs';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import { PROVIDER_KEYS } from '../shared/provider-keys.js';

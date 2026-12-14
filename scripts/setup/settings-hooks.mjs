@@ -25,7 +25,7 @@
 // 90 commits behind removed a valid guard). The comparison is against the last-fetched
 // remote-tracking ref, never a network fetch, and the refusal says so.
 
-import { execFileSync } from 'child_process';
+import { execFileSync } from '../shared/child-process.mjs';
 import fs from 'fs';
 import path from 'path';
 import { isMain } from '../shared/is-main.mjs';

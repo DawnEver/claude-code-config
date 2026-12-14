@@ -9,7 +9,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from '../shared/child-process.mjs';
 import { writeFileAtomic } from './codex-config-file.mjs';
 import { readMarketDir } from '../shared/market-dir.mjs';
 

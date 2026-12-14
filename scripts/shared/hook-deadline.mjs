@@ -10,7 +10,7 @@
 // Owning a child: on Windows `taskkill /T` stops its whole tree; on POSIX an owned child is started `detached`
 // (it leads its own process group) and the group is killed. A child spawned elsewhere with spawnSync is bounded by
 // that call's own `timeout`, never by this module.
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './child-process.mjs';
 
 /** The deadline of a hook entry, counted from its process start: above an event's 4.5 s wall budget, below the
  * harness's 5 s hook timeout. */

@@ -7,7 +7,7 @@
 // harness drops every OTHER harness's identity names and sets HARNESS_AGENT to its own. The names are dev-lab's ONE
 // table (dev_lab/dev/native_session.json), read under this checkout's own interpreter, never restated here.
 
-import { spawnSync } from 'child_process';
+import { spawnSync } from './child-process.mjs';
 import fs from 'fs';
 import path from 'path';
 import { ownPython } from './own-python.mjs';

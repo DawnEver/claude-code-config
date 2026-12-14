@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from '../shared/child-process.mjs';
 import { fileURLToPath } from 'node:url';
 import { isTrustedRepo } from '../runtime/repo-automode.mjs';
 import { agyToCanonicalPayload, stripAgyPromptEnvelope } from '../shared/agy-payload.mjs';

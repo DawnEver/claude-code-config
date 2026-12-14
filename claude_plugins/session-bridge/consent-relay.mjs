@@ -5,7 +5,7 @@
 // Only a declared sender writes a code: an undeclared or relayed message never reaches the relay.
 import fs from 'fs';
 import path from 'path';
-import { spawnSync } from 'child_process';
+import { spawnSync } from '../../scripts/shared/child-process.mjs';
 import { ownPython } from '../../scripts/shared/own-python.mjs';
 
 /** dev-lab's door onto the relay directory: prints its absolute path. */

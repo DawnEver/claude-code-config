@@ -9,7 +9,7 @@
 // one naming rule); Node never re-derives it.
 
 import { createHash } from 'crypto';
-import { spawnSync } from 'child_process';
+import { spawnSync } from './child-process.mjs';
 
 const SESSION_TASK = 'session';
 

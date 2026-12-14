@@ -15,7 +15,7 @@
 // There is no silent regeneration and no fallback to a catalogue in claude_env_settings.json.
 
 import { createHash } from 'crypto';
-import { spawnSync } from 'child_process';
+import { spawnSync } from './child-process.mjs';
 import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync } from 'fs';
 import { dirname, join } from 'path';
 import os from 'os';

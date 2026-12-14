@@ -3,7 +3,7 @@
 // Native updates are never automatic; hooks use the separate preservation-only repair API.
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from '../shared/child-process.mjs';
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { isMain } from '../shared/is-main.mjs';

@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, mkdirSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync } from '../shared/child-process.mjs';
 import { join } from 'node:path';
 import { buildClaudeInvocation as launch } from './cc-launcher.mjs';
 import { PROVIDER_KEYS } from '../shared/provider-keys.js';

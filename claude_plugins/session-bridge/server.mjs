@@ -18,7 +18,7 @@ import os from 'os';
 import net from 'net';
 import path from 'path';
 import crypto from 'crypto';
-import { fork } from 'child_process';
+import { fork } from '../../scripts/shared/child-process.mjs';
 import { fileURLToPath } from 'url';
 import { lineSplitter } from '../../scripts/bridge/jsonrpc.mjs';
 import { BRIDGE_RUNTIME_DIR } from '../../scripts/bridge/runtime-paths.mjs';

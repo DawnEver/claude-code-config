@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from '../shared/child-process.mjs';
 import { writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { escapeArgument, escapeCommand, buildSpawn, resolveCommand, prepareSpawn } from './win-spawn.mjs';

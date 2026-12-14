@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync } from '../shared/child-process.mjs';
 import {
   looksLikeBrokenGuard, findAbsolutePaths, compareKeySets, parseHookCommands,
   checkPayloadPaths, checkPayloadShape, checkHooks, checkHygiene, runChecks, linkedTo,
@@ -663,7 +663,7 @@ test('the background run writes the FAILs it found and lets its lease go', () =>
 });
 
 test('a refresh lock whose owner is dead is taken over at once; a live owner\'s lock is respected', async () => {
-  const { spawnSync } = await import('node:child_process');
+  const { spawnSync } = await import('../shared/child-process.mjs');
   const dir = tmp();
   const lastFile = path.join(dir, 'doctor-last.json');
   const lease = path.join(dir, 'doctor-refresh.lock');

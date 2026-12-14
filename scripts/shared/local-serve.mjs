@@ -6,7 +6,7 @@
 // declared twice. The launcher holds the server by its own pid and releases it when its session ends; ai-lab
 // stops a server it started once no live holder is left.
 
-import { spawnSync } from 'child_process';
+import { spawnSync } from './child-process.mjs';
 import { ownPython } from './own-python.mjs';
 import { readProviderCache } from './provider-cache.mjs';
 import { pickName } from './pick-name.mjs';

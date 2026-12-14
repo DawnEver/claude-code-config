@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync, execSync } from 'node:child_process';
+import { execFileSync, execSync } from '../shared/child-process.mjs';
 import { fileURLToPath } from 'node:url';
 import { installCodexHooks, managedCodexHooks, inspectCodexHooks, hookDefinitionId } from './codex-hooks.mjs';
 import { tempDir } from '../shared/temp-dir.mjs';

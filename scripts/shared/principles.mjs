@@ -2,7 +2,7 @@
 // host). dev_lab.dev.principles is the one source; the block is its bullets verbatim, read under this checkout's own
 // interpreter (own-python.mjs) and rendered here, never hand-edited. Re-render: node scripts/shared/principles.mjs --write
 
-import { spawnSync } from 'child_process';
+import { spawnSync } from './child-process.mjs';
 import fs from 'fs';
 import path from 'path';
 import { isMain } from './is-main.mjs';

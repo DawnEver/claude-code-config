@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from '../shared/child-process.mjs';
 import { fileURLToPath } from 'node:url';
 import { activeGoal, decide } from './compact-goal-hook.js';
 import { tempDir } from '../shared/temp-dir.mjs';

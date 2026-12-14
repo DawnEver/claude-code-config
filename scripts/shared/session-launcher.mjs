@@ -5,7 +5,7 @@
 // `<python>` is cc-config's own interpreter (own-python.mjs), whose lock pins ai-lab. No executable on PATH or
 // beside the interpreter is consulted (user ruling 2026-10-25).
 
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './child-process.mjs';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';

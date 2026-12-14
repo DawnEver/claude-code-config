@@ -2,7 +2,7 @@
 // registered here so it cannot come back. Memory under .claude/memory is history and may keep it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync } from './child-process.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 

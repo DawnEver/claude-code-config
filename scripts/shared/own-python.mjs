@@ -9,11 +9,10 @@ import { fileURLToPath } from 'url';
 export const OWN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 /**
- * `<root>/.venv`'s interpreter in the platform's layout. `windowless` names Windows' pythonw.exe for a DETACHED
- * child: Node gives a detached console program its own new console whatever `windowsHide` says, so python.exe there
- * opens a window per call (and, under Windows Terminal, a launch error once the short child has exited).
+ * `<root>/.venv`'s interpreter in the platform's layout. A detached child needs no other interpreter: the spawn
+ * door (child-process.mjs) gives it a hidden console.
  */
-export function ownPython({ root = OWN_ROOT, platform = process.platform, windowless = false } = {}) {
+export function ownPython({ root = OWN_ROOT, platform = process.platform } = {}) {
   if (platform !== 'win32') return path.join(root, '.venv', 'bin', 'python');
-  return path.join(root, '.venv', 'Scripts', windowless ? 'pythonw.exe' : 'python.exe');
+  return path.join(root, '.venv', 'Scripts', 'python.exe');
 }

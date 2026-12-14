@@ -2,7 +2,7 @@
 // dev-lab owns it (dev_lab.dev.native_session: its table native_session.json and display_name); this
 // module only calls that door under cc-config's own interpreter (own-python.mjs), never a second formula.
 
-import { spawnSync } from 'child_process';
+import { spawnSync } from './child-process.mjs';
 import { ownPython } from './own-python.mjs';
 
 /**

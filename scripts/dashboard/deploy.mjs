@@ -26,7 +26,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { execFileSync } from 'child_process';
+import { execFileSync } from '../shared/child-process.mjs';
 import { fileURLToPath } from 'url';
 import { isMain } from '../shared/is-main.mjs';
 import { prepareSpawn } from '../runtime/win-spawn.mjs';

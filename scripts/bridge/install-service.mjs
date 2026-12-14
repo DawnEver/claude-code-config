@@ -15,7 +15,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { spawnSync } from 'child_process';
+import { spawnSync } from '../shared/child-process.mjs';
 import { isMain } from '../shared/is-main.mjs';
 import { RUNTIME_CHECKOUT_DIR } from './runtime-paths.mjs';
 

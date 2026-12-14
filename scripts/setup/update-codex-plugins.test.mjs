@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from '../shared/child-process.mjs';
 import { fileURLToPath } from 'node:url';
 import { updateCodexPlugins, inspectProtectedPluginCaches } from './update-codex-plugins.mjs';
 import * as updater from './update-codex-plugins.mjs';

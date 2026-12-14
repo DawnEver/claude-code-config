@@ -42,7 +42,7 @@
 import fs from 'fs';
 import net from 'net';
 import path from 'path';
-import { spawn } from 'child_process';
+import { spawn } from '../shared/child-process.mjs';
 import { createHash } from 'crypto';
 import { fileURLToPath } from 'url';
 import { isMain } from '../shared/is-main.mjs';

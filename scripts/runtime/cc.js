@@ -7,7 +7,6 @@
 // Run `node scripts/setup/setup.js` to install the `ccc` / `ccds` wrappers;
 // those wrappers exec this script with the provider name.
 
-import { spawn } from 'child_process';
 import { homedir } from 'os';
 import { join } from 'path';
 import { syncBeforeLaunch } from './startup-sync.mjs';
@@ -20,7 +19,7 @@ const sync = syncBeforeLaunch({ stampFile: join(homedir(), '.claude', '.harness-
 if (sync.notice) console.error(sync.notice);
 process.env.CC_CONFIG_STARTUP_SYNCED = '1';
 const [{ buildClaudeInvocation }, { prepareSpawn }, { applyGlobalDefaults }, { accountFile, configDir },
-  { channelServerPath, ensureChannelServer }, { readBridgeConfig }, { ENV_SETTINGS_PATH }, { sessionSpawn }, { RUNTIME_CHECKOUT_DIR }, { serveLocal, takeLocalModel, localInvocation, localNotice }] = await Promise.all([
+  { channelServerPath, ensureChannelServer }, { readBridgeConfig }, { ENV_SETTINGS_PATH }, { sessionSpawn }, { RUNTIME_CHECKOUT_DIR }, { serveLocal, takeLocalModel, localInvocation, localNotice }, { spawn }] = await Promise.all([
   import('./cc-launcher.mjs'),
   import('./win-spawn.mjs'),
   import('../shared/claude-defaults.mjs'),
@@ -31,6 +30,7 @@ const [{ buildClaudeInvocation }, { prepareSpawn }, { applyGlobalDefaults }, { a
   import('../shared/session-launcher.mjs'),
   import('../bridge/runtime-paths.mjs'),
   import('../shared/local-serve.mjs'),
+  import('../shared/child-process.mjs'),
 ]);
 
 // Read the shared registry through the link setup already materialized, not a repo-relative

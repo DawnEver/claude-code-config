@@ -14,7 +14,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from '../shared/child-process.mjs';
 import { isMain } from '../shared/is-main.mjs';
 
 /** The preflight door a blocked ask is pointed at (dev-lab's PREFLIGHT_DOOR, and the break-glass verb's own). */

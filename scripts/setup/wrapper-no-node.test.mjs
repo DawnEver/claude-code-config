@@ -2,7 +2,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from '../shared/child-process.mjs';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cmdWrapper, shWrapper } from './install-cli-wrappers.js';

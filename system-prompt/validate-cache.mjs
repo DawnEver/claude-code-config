@@ -4,7 +4,7 @@
 // head to pay off. Usage:
 //   node system-prompt/validate-cache.mjs <prompt-file> [--tools Bash,Read]
 // Exit 0 = healthy; 1 = cache broken (second run re-created the prefix).
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "../scripts/shared/child-process.mjs";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 

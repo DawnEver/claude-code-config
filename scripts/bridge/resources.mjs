@@ -10,7 +10,7 @@
 // unknown otherwise). A probe a host lacks is never run again.
 
 import os from 'os';
-import { execFile } from 'child_process';
+import { execFile } from '../shared/child-process.mjs';
 
 const GPU_QUERY = ['--query-gpu=name,utilization.gpu,memory.used,memory.total', '--format=csv,noheader,nounits'];
 // SMBIOS memory type codes (DMTF DSP0134, table "Memory Device — Type").
