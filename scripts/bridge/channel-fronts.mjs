@@ -41,9 +41,21 @@ export function channelLogger(file, who) {
   };
 }
 
-/** A front's local control address: a per-process named pipe on Windows, a socket file in `dir` elsewhere. */
-export const controlAddress = (dir, id) =>
-  process.platform === 'win32' ? `\\\\.\\pipe\\session-bridge-front-${id}` : path.join(dir, `${id}.sock`);
+/**
+ * A front's local control address, unique per front (`id` carries a random nonce): a named pipe on
+ * Windows, a socket in /tmp elsewhere. Never under the registry dir: a unix socket path is cut at
+ * 104 bytes (macOS), so two fronts under a long dir collided on one truncated path (EADDRINUSE, CI
+ * 2026-12-14) and one of them was unreachable.
+ */
+export const controlAddress = (id) =>
+  process.platform === 'win32' ? `\\\\.\\pipe\\session-bridge-front-${id}` : path.join('/tmp', `session-bridge-front-${id}.sock`);
+
+/** Whether a live listener answers on `address`; a socket file nothing answers on is a dead front's leftover. */
+export const answers = (address) => new Promise((resolve) => {
+  const sock = net.connect(address);
+  sock.once('connect', () => { sock.destroy(); resolve(true); });
+  sock.once('error', () => resolve(false));
+});
 
 /** Register a live front; returns its unregister. */
 export function registerFront(dir, entry) {

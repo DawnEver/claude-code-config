@@ -24,7 +24,7 @@ import { lineSplitter } from '../../scripts/bridge/jsonrpc.mjs';
 import { BRIDGE_RUNTIME_DIR } from '../../scripts/bridge/runtime-paths.mjs';
 import { isMain } from '../../scripts/shared/is-main.mjs';
 import { CHANNEL_SOURCE } from '../../scripts/shared/channel-declaration.mjs';
-import { FRONTS_DIR, FRONT_ENV, RESTART_DOOR, channelLogger, controlAddress, registerFront } from '../../scripts/bridge/channel-fronts.mjs';
+import { FRONTS_DIR, FRONT_ENV, RESTART_DOOR, channelLogger, controlAddress, registerFront, answers } from '../../scripts/bridge/channel-fronts.mjs';
 import { rereadInWorker } from './start-probes.mjs';
 
 const INSTRUCTIONS = [
@@ -240,8 +240,8 @@ export function startFront({
   declarationWatch?.unref?.();
 
   // The control address `bridge restart` reaches; registered once it listens.
-  const id = `${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
-  const address = controlAddress(registryDir, id);
+  const id = `${process.pid}-${crypto.randomBytes(8).toString('hex')}`;
+  const address = controlAddress(id);
   let unregister = () => {};
   const control = net.createServer((sock) => {
     sock.on('error', () => {});
@@ -253,11 +253,19 @@ export function startFront({
     }));
   });
   const listening = new Promise((resolve) => {
-    control.once('error', (e) => { log(`control address ${address}: ${e.message}; bridge restart cannot reach this front`); resolve(); });
-    control.listen(address, () => {
+    const refuse = (e) => { log(`control address ${address}: ${e.message}; bridge restart cannot reach this front`); resolve(); };
+    control.once('error', async (e) => {
+      // A leftover socket file is unlinked only when no live listener answers on it.
+      if (e.code !== 'EADDRINUSE' || process.platform === 'win32' || await answers(address)) return refuse(e);
+      try { fs.unlinkSync(address); } catch { /* raced */ }
+      control.once('error', refuse);
+      control.listen(address);
+    });
+    control.once('listening', () => {
       unregister = registerFront(registryDir, { id, pid: process.pid, sessionId: context.sessionId, cwd: context.cwd, address, log: context.logFile, startedAt: Date.now() });
       resolve();
     });
+    control.listen(address);
   });
   control.unref();
 
