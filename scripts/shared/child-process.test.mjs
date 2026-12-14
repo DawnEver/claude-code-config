@@ -17,6 +17,8 @@ import { rmSync } from 'node:fs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..');
 const DOOR = 'scripts/shared/child-process.mjs';
+/** This guard itself: its planted controls spell every raw import shape as text. */
+const SELF = 'scripts/shared/child-process.test.mjs';
 /** An import, a dynamic import or a require naming the raw module (a string literal, so text inside a template counts). */
 const RAW = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)['"](?:node:)?child_process['"]/g;
 /** Text the raw module may appear in: a generated inline command that runs in another interpreter, with its reason. */
@@ -35,7 +37,7 @@ test('every process in the repo starts through the windowless door', () => {
   const files = codeFiles();
   assert.ok(files.length > 100, `scanned only ${files.length} files: the corpus moved`);
   const found = files
-    .filter((f) => f !== DOOR && !(f in STANDALONE))
+    .filter((f) => f !== DOOR && f !== SELF && !(f in STANDALONE))
     .flatMap((f) => rawImports(readFileSync(join(ROOT, f), 'utf8')).map((line) => `${f}:${line}`));
   assert.deepEqual(found, [], `import these from ${DOOR} (windowsHide): ${found.join(', ')}`);
   for (const f of Object.keys(STANDALONE)) {
