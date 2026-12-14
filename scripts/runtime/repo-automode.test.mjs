@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
+import { execFileSync } from '../shared/child-process.mjs';
 import { globMatch, originKey, readTrustList, repoAutoModeArgs } from './repo-automode.mjs';
 import { tempDir } from '../shared/temp-dir.mjs';
 

@@ -1,7 +1,7 @@
 // `npm test`: run the node:test suite with TMP/TEMP/TMPDIR pointed at one fresh, empty directory, then refuse
 // the run if anything is left in it. That is the full-suite proof that tests reclaim every temp entry they make
 // (through `temp-dir.mjs`) -- including the ones made by the scripts they spawn, which inherit the env.
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './child-process.mjs';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from '../shared/child-process.mjs';
 import { fileURLToPath } from 'node:url';
 import { decide, REASON } from './no-ask-hook.js';
 import { stepsFor } from './claude-hook.mjs';

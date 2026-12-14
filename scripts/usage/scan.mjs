@@ -14,7 +14,7 @@ import { fileURLToPath } from 'url';
 import { claudeTranscript, codexTranscript, agyTranscript } from './transcripts.mjs';
 import { gitContext, repoNameFromUrl } from '../bridge/context.mjs';
 import { aliasOf, baseDir } from '../shared/seats.mjs';
-import { spawnSync } from 'child_process';
+import { spawnSync } from '../shared/child-process.mjs';
 import { readArgs, usageArgs } from '../bridge/quota.mjs';
 import { ownPython } from '../shared/own-python.mjs';
 import { readAgyCwds } from '../bridge/agy-adapter.mjs';

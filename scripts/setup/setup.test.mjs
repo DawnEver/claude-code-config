@@ -15,7 +15,7 @@ import {
   CODEX_LINKS,
   SEAT_LINKS,
 } from './setup.js';
-import { execFileSync } from 'child_process';
+import { execFileSync } from '../shared/child-process.mjs';
 import { SYNC_PAYLOAD_FILES, readSyncDirPointer } from '../shared/sync-dir.mjs';
 import { tempDir } from '../shared/temp-dir.mjs';
 

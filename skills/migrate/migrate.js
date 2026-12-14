@@ -14,7 +14,7 @@
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { execFileSync } from 'child_process';
+import { execFileSync } from '../../scripts/shared/child-process.mjs';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { sourceDir, claudeDir, codexDir, CLAUDE_LINKS, getCodexLinks, removeExisting, setup } from '../../scripts/setup/setup.js';
 import { WRAPPER_NAMES } from '../../scripts/setup/install-cli-wrappers.js';

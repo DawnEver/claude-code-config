@@ -9,7 +9,7 @@
 //
 // Fails open to the repo defaults with a `why`: a public install has no hosts-config, and setup must still run.
 
-import { spawnSync } from 'child_process';
+import { spawnSync } from './child-process.mjs';
 import { ownPython } from './own-python.mjs';
 
 /** Where a missing or wrong declaration is fixed. */

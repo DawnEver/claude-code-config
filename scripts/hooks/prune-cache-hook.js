@@ -15,7 +15,7 @@
 // skills and MCP servers and nothing shows it never loads one lazily.
 
 import { readdirSync, rmSync, statSync, existsSync, readFileSync } from 'fs';
-import { execFileSync } from 'child_process';
+import { execFileSync } from '../shared/child-process.mjs';
 import { join } from 'path';
 import { homedir } from 'os';
 import { isMain } from '../shared/is-main.mjs';

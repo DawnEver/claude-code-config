@@ -14,7 +14,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import { spawn } from 'child_process';
+import { spawn } from '../shared/child-process.mjs';
 import { fileURLToPath } from 'node:url';
 import { isMain } from '../shared/is-main.mjs';
 import { resolveCodexHome, recordCodexHome } from '../shared/codex-home.mjs';

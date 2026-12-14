@@ -24,7 +24,7 @@
 
 import fs from 'fs';
 import os from 'os';
-import { spawn } from 'child_process';
+import { spawn } from '../shared/child-process.mjs';
 import { fileURLToPath } from 'url';
 import path from 'path';
 import { randomBytes } from 'crypto';

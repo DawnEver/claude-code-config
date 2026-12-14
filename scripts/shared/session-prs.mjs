@@ -2,7 +2,7 @@
 // dev-lab owns the record (dev_lab.dev.sessionprs: open_rows, the one is_open predicate); this module only
 // calls that door under cc-config's own interpreter (own-python.mjs), never a second forge client.
 
-import { spawnSync } from 'child_process';
+import { spawnSync } from './child-process.mjs';
 import { ownPython } from './own-python.mjs';
 
 /**

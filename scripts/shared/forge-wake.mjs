@@ -7,7 +7,7 @@
 // not news (the timeout's re-arm line) re-arms at once; a refusal (non-zero exit, spawn failure)
 // is surfaced ONCE per distinct text and retried with backoff.
 
-import { spawn } from 'child_process';
+import { spawn } from './child-process.mjs';
 import { ownPython } from './own-python.mjs';
 
 /** The marker the await door prints before events; anything else from a clean exit is its timeout. */

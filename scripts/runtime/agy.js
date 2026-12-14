@@ -5,7 +5,7 @@
 // repo module loads, heal setup links, ensure the session bridge, then run `agy` through ai-lab's
 // `ai_lab.session` launcher with this host's provenance env.
 
-import { spawn } from 'child_process';
+import { spawn } from '../shared/child-process.mjs';
 import { join } from 'path';
 import { homedir } from 'os';
 import { syncBeforeLaunch } from './startup-sync.mjs';

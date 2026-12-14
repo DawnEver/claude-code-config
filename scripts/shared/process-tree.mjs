@@ -1,7 +1,7 @@
 // scripts/shared/process-tree.mjs — who is this process's claude? Used by the session-bridge
 // channel at its start, to tell a main session from a nested one. No hook reads it: a hook names
 // its claude process by the CLAUDE_PID Claude Code gives it.
-import { execFileSync } from 'child_process';
+import { execFileSync } from './child-process.mjs';
 
 /** The first `n` tokens of a command line, honoring double quotes. */
 export function tokens(cmd, n) {

@@ -13,7 +13,7 @@
 
 import fs from 'fs';
 import { createHash } from 'crypto';
-import { execFile } from 'child_process';
+import { execFile } from '../shared/child-process.mjs';
 
 const H = 3600000;
 export const HPC_REPORT_SCHEMA = 1;

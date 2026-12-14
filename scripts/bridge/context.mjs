@@ -9,7 +9,7 @@ import fs from 'fs';
 import path from 'path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'child_process';
+import { execFileSync } from '../shared/child-process.mjs';
 import { forgeSources } from './forges.mjs';
 import { hpcConfig } from './hpc.mjs';
 import { landingConfig } from './landing.mjs';

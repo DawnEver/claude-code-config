@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { execFileSync } from 'child_process';
+import { execFileSync } from '../shared/child-process.mjs';
 
 // macOS 26+ requires terminal-notifier (UNUserNotificationCenter via proper .app bundle).
 // NSUserNotificationCenter and AppleScript display notification are both dead.

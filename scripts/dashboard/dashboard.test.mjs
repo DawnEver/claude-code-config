@@ -320,7 +320,7 @@ test('end to end: bridge registry -> push -> gateway -> viewer', async () => {
 });
 
 test('static app: every script parses (a syntax error only shows as a stuck page)', async () => {
-  const { spawnSync } = await import('child_process');
+  const { spawnSync } = await import('../shared/child-process.mjs');
   for (const f of ['app.js', 'view.mjs', 'demo.mjs']) {
     const r = spawnSync(process.execPath, ['--check', new URL(`./public/${f}`, import.meta.url).pathname.replace(/^\/(\w:)/, '$1')], { encoding: 'utf8' });
     assert.equal(r.status, 0, `${f}: ${r.stderr}`);

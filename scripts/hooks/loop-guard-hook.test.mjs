@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { evaluate, loadConfig, normalize, jaccard, DEFAULTS, guardCall } from './loop-guard-hook.js';
 import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile } from '../shared/child-process.mjs';
 import { promisify } from 'node:util';
 import { tempDir } from '../shared/temp-dir.mjs';
 

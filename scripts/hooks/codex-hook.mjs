@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn } from '../shared/child-process.mjs';
 import { isMain } from '../shared/is-main.mjs';
 import { resolveCodexHome } from '../shared/codex-home.mjs';
 import { goalEndsByUser } from '../shared/harness-policy.mjs';

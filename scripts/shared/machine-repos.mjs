@@ -2,7 +2,7 @@
 // them (`<name> = "<path>"`), read through lab_commons under cc-config's own interpreter (own-python.mjs) --
 // never a second TOML reader, never a path guessed beside this repo. market-dir.mjs derives from it.
 
-import { spawnSync } from 'child_process';
+import { spawnSync } from './child-process.mjs';
 import { ownPython } from './own-python.mjs';
 
 /** lab_commons' reader of the machine file's [repos] table, printed as {name: path}. */

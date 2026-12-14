@@ -8,7 +8,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import { spawnSync } from 'child_process';
+import { spawnSync } from '../shared/child-process.mjs';
 import { OWN_ROOT, ownPython } from '../shared/own-python.mjs';
 
 /** The dev-lab requirement, derived from `[tool.uv.sources] dev-lab` in <root>/pyproject.toml. */

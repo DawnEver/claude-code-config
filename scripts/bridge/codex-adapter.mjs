@@ -13,7 +13,7 @@
 // Method names verified against `codex app-server generate-json-schema` (codex-cli 0.159.3).
 
 import { EventEmitter } from 'events';
-import { spawn, execFile } from 'child_process';
+import { spawn, execFile } from '../shared/child-process.mjs';
 import { ownIdentityEnv } from '../shared/harness-env.mjs';
 import { WsStreamClient } from './ws-stream.mjs';
 import { JsonRpcPeer } from './jsonrpc.mjs';

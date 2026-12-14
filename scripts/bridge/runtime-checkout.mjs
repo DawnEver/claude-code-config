@@ -9,7 +9,7 @@
 // install (re)builds that environment from the worktree's lock before the reinstall.
 
 import fs from 'fs';
-import { spawnSync } from 'child_process';
+import { spawnSync } from '../shared/child-process.mjs';
 
 const runGit = (args) => {
   const r = spawnSync('git', args, { encoding: 'utf8', windowsHide: true });

@@ -11,7 +11,7 @@
 //   Branch {name, sha, at, author, ci}   Pull {number, title, url, draft, author, head, base, review, conflict, ci, updatedAt}
 // `ci` is the head commit's combined check state: 'success' | 'failure' | 'pending' | null (none).
 
-import { execFile, spawnSync } from 'child_process';
+import { execFile, spawnSync } from '../shared/child-process.mjs';
 import fs from 'fs';
 import path from 'path';
 import { fetchKey } from '../shared/credential-key.mjs';

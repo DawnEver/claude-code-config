@@ -7,7 +7,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { execFileSync } from 'child_process';
+import { execFileSync } from './child-process.mjs';
 
 export const MACHINE_PATH = path.join(os.homedir(), '.claude', 'machine.json');
 export const MACHINE_FIX_CMD = 'node scripts/setup/setup.js --machine <NAME>';

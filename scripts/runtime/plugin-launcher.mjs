@@ -4,7 +4,7 @@
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { spawn } from 'child_process';
+import { spawn } from '../shared/child-process.mjs';
 import { readMarketDir } from '../shared/market-dir.mjs';
 
 const installedPath = path.join(os.homedir(), '.claude', 'plugins', 'installed_plugins.json');

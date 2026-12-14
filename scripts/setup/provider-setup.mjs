@@ -2,7 +2,7 @@
 // cc-config's own interpreter (scripts/shared/own-python.mjs) and written to ~/.claude/provider-cache.json
 // (scripts/shared/provider-cache.mjs).
 
-import { spawnSync } from 'child_process';
+import { spawnSync } from '../shared/child-process.mjs';
 import { PROVIDER_CACHE_PATH, writeProviderCache } from '../shared/provider-cache.mjs';
 import { ownPython } from '../shared/own-python.mjs';
 

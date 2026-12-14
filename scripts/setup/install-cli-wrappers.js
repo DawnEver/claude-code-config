@@ -3,7 +3,7 @@
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { execFileSync } from 'child_process';
+import { execFileSync } from '../shared/child-process.mjs';
 import { ownPython } from '../shared/own-python.mjs';
 
 /** The provider launchers, per host binary they need: [wrapper name, provider argument]. */

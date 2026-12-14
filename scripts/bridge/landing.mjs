@@ -14,7 +14,7 @@
 
 import fs from 'fs';
 import { createHash } from 'crypto';
-import { execFile } from 'child_process';
+import { execFile } from '../shared/child-process.mjs';
 import { LANDING_RED_MS } from '../dashboard/public/shared/vocab.mjs';
 
 export const LANDING_REPORT_SCHEMA = 1;

@@ -6,7 +6,6 @@
 // Run `node scripts/setup/setup.js` to install the `cods` alias;
 // those wrappers exec this script with the provider name.
 
-import { spawn } from 'child_process';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -20,13 +19,14 @@ const sync = syncBeforeLaunch({ env: { ...process.env, CC_CONFIG_STARTUP_SYNCED:
 if (sync.notice) console.error(sync.notice);
 process.env.CC_CONFIG_STARTUP_SYNCED = '1';
 const [{ buildCodexInvocation }, { prepareSpawn }, { checkLinks, SETUP_FIX_CMD },
-  { ENV_SETTINGS_PATH }, { resolveCodexHome }, { sessionSpawn }] = await Promise.all([
+  { ENV_SETTINGS_PATH }, { resolveCodexHome }, { sessionSpawn }, { spawn }] = await Promise.all([
   import('./codex-launcher.mjs'),
   import('./win-spawn.mjs'),
   import('../setup/check-links.js'),
   import('../shared/config.mjs'),
   import('../shared/codex-home.mjs'),
   import('../shared/session-launcher.mjs'),
+  import('../shared/child-process.mjs'),
 ]);
 const activeCodexHome = resolveCodexHome();
 

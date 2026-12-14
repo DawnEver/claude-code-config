@@ -23,7 +23,7 @@
 // The settings timeout of an entry (at most 5 s) covers wallBudgetMs of its foreground steps (a test checks it).
 
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn } from '../shared/child-process.mjs';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { isMain } from '../shared/is-main.mjs';

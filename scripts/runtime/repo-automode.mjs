@@ -12,7 +12,7 @@
 //   personal trust    — ~/.claude/trusted-origins, linked from the sync payload; one glob per line
 //   repo declaration  — <repo>/.claude/automode.json
 
-import { execFileSync } from 'child_process';
+import { execFileSync } from '../shared/child-process.mjs';
 import { existsSync, readFileSync } from 'fs';
 import os from 'os';
 import path from 'path';

@@ -2,7 +2,7 @@
 // run-tests.mjs refuses a run that leaves anything in its temp root. Each guard has its planted negative beside it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync } from './child-process.mjs';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
