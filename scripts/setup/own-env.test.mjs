@@ -18,7 +18,7 @@ test('setup builds its own environment through the family door, beside the live 
   // 2026-11-29: setup ran dep from another cwd and dep refused (a primary checkout's env moves only from it).
   assert.equal(options.cwd, OWN_ROOT);
   assert.deepEqual(res, { ok: true });
-  assert.deepEqual(called, ['uv', 'run', '--no-project', '--python', '>=3.14,<3.15', '--with', SOURCE, 'python', '-m', 'dev_lab.dev.dep', '--bootstrap', OWN_ROOT]);
+  assert.deepEqual(called, ['uv', 'run', '--no-project', '--python', requiresPython({ root: OWN_ROOT }), '--with', SOURCE, 'python', '-m', 'dev_lab.dev.dep', '--bootstrap', OWN_ROOT]);
   // 2026-11-29: without --python uv picked 3.13 and could not resolve dev-lab (>=3.14): the root's requires-python.
   assert.equal(called[called.indexOf('--python') + 1], requiresPython({ root: OWN_ROOT }));
   assert.ok(!called.includes('sync'), 'no in-place uv sync: nothing deletes the env a live process runs from');

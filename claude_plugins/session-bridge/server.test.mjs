@@ -29,7 +29,8 @@ function rig({ source = workerSource('v1'), pollMs = 60000, registryDir } = {}) 
   const workerFile = path.join(dir, 'worker.mjs');
   fs.writeFileSync(workerFile, source);
   const out = [];
-  const front = startFront({ write: (m) => out.push(m), workerFile, registryDir: registryDir ?? dir, pollMs, readDeclaration: null,
+  const logs = [];
+  const front = startFront({ write: (m) => out.push(m), log: (l) => logs.push(l), workerFile, registryDir: registryDir ?? dir, pollMs, readDeclaration: null,
     context: { sessionId: `s-${path.basename(dir)}`, cwd: '/repo', ppid: process.pid, startedAt: Date.now(), logFile: path.join(dir, 'channel.log') } });
   let id = 100;
   const call = async (name = 'reply') => {
@@ -38,7 +39,7 @@ function rig({ source = workerSource('v1'), pollMs = 60000, registryDir } = {}) 
     await until(() => out.some((m) => m.id === n));
     return out.find((m) => m.id === n).result;
   };
-  return { dir, workerFile, out, front, call };
+  return { dir, workerFile, out, front, call, logs };
 }
 
 test('initialize declares channel + permission capabilities and instructions; tools/list names both tools', () => {
@@ -130,7 +131,8 @@ test('bridge restart reaches every registered front, prints the new worker and d
     await Promise.all([a.front.listening, b.front.listening]);
     await until(() => a.front.status().ready && b.front.status().ready);
     fs.writeFileSync(path.join(registryDir, 'gone.json'), JSON.stringify({ id: 'gone', pid: 2 ** 22 + 7, sessionId: 'dead', address: path.join(registryDir, 'none.sock') }));
-    assert.equal(listFronts(registryDir).length, 3);
+    // A front whose control address failed to listen is not registered; its log names why (seen once on macOS CI).
+    assert.equal(listFronts(registryDir).length, 3, `front logs: ${JSON.stringify([...a.logs, ...b.logs])}`);
     const before = [a.front.status().workerPid, b.front.status().workerPid];
     fs.writeFileSync(a.workerFile, workerSource('v3'));   // a's code moved; the restart picks it up
     const results = await reachFronts({ dir: registryDir, timeoutMs: 15000 });

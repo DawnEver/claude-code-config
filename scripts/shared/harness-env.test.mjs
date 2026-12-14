@@ -34,7 +34,7 @@ test('an agent the table does not declare is refused by name', () => {
 });
 
 test('an unreadable table names its door', () => {
-  assert.throws(() => identityNames({ run: () => ({ status: 1, stderr: 'No module named dev_lab' }) }),
+  assert.throws(() => identityNames({ python: path.join(tempDir('ccc-novenv-'), 'bin', 'python'), run: () => ({ status: 1, stderr: 'No module named dev_lab' }) }),
     /dev_lab\.dev\.native_session.*No module named dev_lab.*node scripts\/setup\/setup\.js/);
 });
 
