@@ -229,6 +229,7 @@ export class CodexAdapter extends EventEmitter {
     this.questions = new Map();   // key -> { rpcId, threadId, answerable, submitted? } (item/tool/requestUserInput)
     this.quota = null;            // { limits: RateLimitSnapshot, at, resetCredits } for the dashboard's quota (quota.mjs)
     this.account = null;          // { email, plan } of the ChatGPT login, for the same report
+    this.accountAt = null;        // when `account` was read: its own clock, apart from quota pushes
     this.localObserver = localObserver;
     this.loadedIds = new Set(); // Retained across outages: never mirror shared threads twice.
     for (const kind of ['up', 'down', 'prompt', 'message', 'notice', 'progress', 'final', 'status', 'warn'])
@@ -252,6 +253,7 @@ export class CodexAdapter extends EventEmitter {
       this.rpc = null;
       this.quota = null;   // a dead feed must not look fresh
       this.account = null;
+      this.accountAt = null;
       for (const id of [...this.threads.keys()]) this.#drop(id);
       this.pending.clear();
       this.skipped.clear();
@@ -301,11 +303,19 @@ export class CodexAdapter extends EventEmitter {
   async #refreshShared() {
     const rpc = this.rpc;
     if (!rpc) return;
-    // Account quota: pushed on change, re-read every few minutes as a backstop.
-    if (!this.quota || this.now() - this.quota.at >= QUOTA_REFRESH_MS) {
+    // The account is re-read on its own clock: quota pushes keep the quota fresh but say nothing
+    // of a login change. A changed account re-reads its quota too, so the change is recorded.
+    let changed = false;
+    if (this.accountAt === null || this.now() - this.accountAt >= QUOTA_REFRESH_MS) {
       const a = (await rpc.request('account/read', {}).catch(() => null))?.account;
       if (this.rpc !== rpc) return;
-      this.account = a?.type === 'chatgpt' ? { email: a.email ?? null, plan: a.planType ?? null } : a ? { email: null, plan: a.type } : null;
+      const account = a?.type === 'chatgpt' ? { email: a.email ?? null, plan: a.planType ?? null } : a ? { email: null, plan: a.type } : null;
+      changed = JSON.stringify(account) !== JSON.stringify(this.account);
+      this.account = account;
+      this.accountAt = this.now();
+    }
+    // Account quota: pushed on change, re-read every few minutes as a backstop.
+    if (changed || !this.quota || this.now() - this.quota.at >= QUOTA_REFRESH_MS) {
       const r = await rpc.request('account/rateLimits/read', {}).catch(() => null);
       if (this.rpc !== rpc) return;
       if (isCodexBucket(r?.rateLimits)) this.quota = { limits: r.rateLimits, at: this.now(), resetCredits: r.rateLimitResetCredits ?? null };

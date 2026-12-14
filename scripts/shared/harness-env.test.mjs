@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
+import { tempDir } from './temp-dir.mjs';
 import path from 'node:path';
 import { identityNames, ownIdentityEnv } from './harness-env.mjs';
 
@@ -34,12 +34,12 @@ test('an agent the table does not declare is refused by name', () => {
 });
 
 test('an unreadable table names its door', () => {
-  assert.throws(() => identityNames({ run: () => ({ status: 1, stderr: 'No module named dev_lab' }) }),
+  assert.throws(() => identityNames({ python: path.join(tempDir('ccc-novenv-'), 'bin', 'python'), run: () => ({ status: 1, stderr: 'No module named dev_lab' }) }),
     /dev_lab\.dev\.native_session.*No module named dev_lab.*node scripts\/setup\/setup\.js/);
 });
 
 function fakeVenv(withBase) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ccc-venv-'));
+  const root = tempDir('ccc-venv-');
   const home = path.join(root, 'cpython-3.14.10');
   fs.mkdirSync(home);
   if (withBase) fs.writeFileSync(path.join(home, 'python.exe'), '');
