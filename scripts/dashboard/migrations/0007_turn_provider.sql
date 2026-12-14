@@ -1,7 +1,7 @@
 -- Each turn names the provider it spent (docs/usage.md "Provider"): resolved by the host's scan
 -- (scripts/shared/turn-provider.mjs), the one resolution. Rows stored before this migration read
 -- 'unknown' until the one-off backfill (`node scripts/dashboard/deploy.mjs provider-backfill`) runs the
--- same resolution over them; its UPDATEs move each row's usage_hours share through the triggers below.
+-- same resolution over them; its UPDATE statements move each row's usage_hours share through the triggers below.
 ALTER TABLE turns ADD COLUMN provider TEXT NOT NULL DEFAULT 'unknown';   -- 'anthropic' | 'openai' | 'google' | 'deepseek' | ... | 'unknown'
 
 -- usage_hours (0002) rebuilt keyed by provider too: the Usage bars split by it (vocab.mjs platformOf).
