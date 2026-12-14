@@ -134,7 +134,7 @@ into the live config and the host hook enforces it from the same object.
   denies `update_goal` with status `blocked` or `paused` -- `hookSpecificOutput.permissionDecision = "deny"` with a
   reason that names the policy and its door (arm a monitor/await and keep the goal active; if truly stuck, ask the user)
   -- and allows `complete`. Setup renders `[features] hooks = true` so Codex runs the hook at all. Claude Code is
-  not covered: the user accepts its goal behaviour.
+  not covered: the user accepts its goal behavior.
 - **REMOTE-CONTROL-OFF**: §4.
 
 User-level policy only: a repo's own guards (e.g. dev-lab's) reach Codex through the project-guard bridge, not here.

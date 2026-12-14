@@ -6,7 +6,7 @@
  * GOAL-ENDS-BY-USER (PROPOSED: no journaled ruling found; awaits the user receipt): only the user pauses or blocks a goal. Codex's goal tools take
  * the generic PreToolUse path, so its `update_goal` call is refused for a status the agent may not set
  * (codex-rs ext/goal spec: status in {complete, blocked, paused}). Claude Code is not covered: the user
- * accepts its goal behaviour.
+ * accepts its goal behavior.
  */
 export const GOAL_ENDS_BY_USER = Object.freeze({
   id: 'GOAL-ENDS-BY-USER',
