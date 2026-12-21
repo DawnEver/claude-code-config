@@ -20,7 +20,7 @@ import { RUNTIME_FILE } from '../../scripts/bridge/runtime-paths.mjs';
 import { isMain } from '../../scripts/shared/is-main.mjs';
 import { configDir, readSeats, seatOf } from '../../scripts/shared/seats.mjs';
 import { readMachineName } from '../../scripts/shared/machine.mjs';
-import { CHANNEL_SOURCE, DECLARATION_DOOR } from '../../scripts/shared/channel-declaration.mjs';
+import { CHANNEL_SOURCE, DECLARATION_DOOR, declarationUsable } from '../../scripts/shared/channel-declaration.mjs';
 import { tokens, base, isClaudeProcess, ancestorsOf } from '../../scripts/shared/process-tree.mjs';
 import { isCode, dropCode, watchWaiting } from './consent-relay.mjs';
 import { probeInWorker, rereadInWorker } from './start-probes.mjs';
@@ -211,9 +211,10 @@ export function startChannel({ write, session, probe, watch = watchWaiting, rere
   let declared = {};
   let current = null;
   let relayDir = null;
-  // The door failed (no interpreter, dev-lab refused): re-read on each message until it answers,
-  // then keep that answer. A fail-closed read with no retry once tagged every message of a session
-  // undeclared for its whole life (2026-12-09: 24 of 30 starts, the runtime venv missing).
+  // The declaration is unusable (the door failed, printed no JSON or {}, or names no session-bridge
+  // user): re-read on each message until it names this channel's user, then keep that answer. A read
+  // with no retry once tagged every message of a session undeclared for its whole life (2026-12-09:
+  // 24 of 30 starts, the runtime venv missing; toolchain B123: the door answered {} at start).
   let doorFailed = false;
   let surfaced = false;
   let queue = Promise.resolve();
@@ -221,13 +222,13 @@ export function startChannel({ write, session, probe, watch = watchWaiting, rere
   const adopt = (declaration) => {
     current = declaration;
     declared = declaration.channels;
-    doorFailed = /^door failed/.test(declaration.why ?? '');
+    doorFailed = !declarationUsable(declaration);
     log(`channel declaration: ${declaration.why ?? `sources ${Object.keys(declaration.channels).join(',')}`}`);
     return declaration;
   };
   let pending = 0;
   const inbound = (p) => {
-    // The common path stays synchronous; only a failed door (or messages queued behind one) waits.
+    // The common path stays synchronous; only an unusable declaration (or messages queued behind one) waits.
     if (!doorFailed && !pending) { server.inbound(p); return queue; }
     pending++;
     queue = queue.then(async () => {
