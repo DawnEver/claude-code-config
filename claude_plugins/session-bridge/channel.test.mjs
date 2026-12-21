@@ -328,6 +328,21 @@ test('a sender id the declaration does not name, or a username equal to it, is u
   } finally { await r.cleanup(); }
 });
 
+test('an unusable declaration ("nothing declared") is re-read per message until it names this channel (toolchain B123)', async () => {
+  const out = [];
+  let reads = 0;
+  const ch = startChannel({ write: (m) => out.push(m), session: { sessionId: 'b123', cwd: '/repo' },
+    probe: async () => ({ ...DECLARED, declaration: { channels: {}, why: 'nothing declared' } }),
+    reread: async () => { reads++; return { channels: { 'session-bridge': '1001' }, why: null }; },
+    runtimeFile: NO_RUNTIME, ppid: 1 });
+  try {
+    await ch.ready;
+    await ch.inbound({ text: 'go', user: 'alice', userId: '1001' });
+    assert.ok(reads >= 1, 'the unusable declaration was re-read');
+    assert.equal(out.filter((m) => m.params.meta.user_id).at(-1).params.meta.declared, 'true');
+  } finally { ch.link.stop(); }
+});
+
 test('a declaration for another source grants this channel nothing', () => {
   const out = [];
   const s = createChannelServer({ write: (m) => out.push(m), link: {}, declared: () => ({ 'other-bridge': '1001' }) });
@@ -458,17 +473,5 @@ test('a failed declaration door is re-read on each message until it answers, and
     assert.equal(notices.length, 1, 'the failure is surfaced once');
     assert.match(notices[0].params.content, /setup\.js/);
     assert.deepEqual(out.filter((m) => m.params.meta.user_id).map((m) => m.params.meta.declared), ['false', 'false', 'true', 'true']);
-  } finally { ch.link.stop(); }
-});
-
-test('a declaration that answered (even "nothing declared") is never re-read', async () => {
-  let reads = 0;
-  const ch = startChannel({ write: () => {}, session: { sessionId: 'r2', cwd: '/repo' },
-    probe: async () => ({ ...DECLARED, declaration: { channels: {}, why: 'nothing declared' } }), reread: async () => { reads++; return DECLARED.declaration; },
-    runtimeFile: NO_RUNTIME, ppid: 1 });
-  try {
-    await ch.ready;
-    await ch.inbound({ text: 'x', user: 'a', userId: '1001' });
-    assert.equal(reads, 0);
   } finally { ch.link.stop(); }
 });

@@ -46,3 +46,14 @@ test('the declaration door runs under cc-config\'s own interpreter, never anothe
   assert.deepEqual(missing.channels, {});
   assert.match(missing.why, /setup\.js/);
 });
+
+// toolchain B123: a door printing {} (exit 0) answered "nothing declared", which the channel kept for its whole
+// life, so the declared user's messages were tagged declared="false". An answer naming no session-bridge user is
+// unusable, and the channel re-reads it like a failed door.
+test('a door printing {} yields a declaration the channel re-reads (not usable)', async () => {
+  const { readChannelDeclaration, declarationUsable } = await import('./channel-declaration.mjs');
+  const got = readChannelDeclaration({ python: '/py', run: () => ({ status: 0, stdout: '{}\n', stderr: '' }) });
+  assert.equal(declarationUsable(got), false);
+  assert.equal(declarationUsable({ channels: { other: '1001' }, why: null }), false);
+  assert.equal(declarationUsable(declared('1001')), true, 'PLANTED CONTROL: a declaration naming the user is kept');
+});

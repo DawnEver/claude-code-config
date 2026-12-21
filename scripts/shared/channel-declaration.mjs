@@ -34,6 +34,11 @@ export function readChannelDeclaration({ python = ownPython(), run = spawnSync }
   return valid ? { channels: doc, why: Object.keys(doc).length ? null : 'nothing declared' } : none('door printed no source -> user object');
 }
 
+/** A declaration this channel can keep: it names a session-bridge user. Anything else is re-read. */
+export function declarationUsable(declaration) {
+  return Boolean(declaration?.channels?.[CHANNEL_SOURCE]);
+}
+
 /**
  * The Telegram senders the bridge and the dashboard accept: exactly the declared session-bridge
  * user. Fails closed: an unreadable or missing declaration is an empty list plus why (naming the
