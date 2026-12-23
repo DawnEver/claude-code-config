@@ -2,7 +2,7 @@
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { execFileSync } from '../shared/child-process.mjs';
+import { execFileSync, spawnSync } from '../shared/child-process.mjs';
 import { fileURLToPath } from 'url';
 import { checkMacNotify } from './check-mac-notify.js';
 import { installCliWrappers } from './install-cli-wrappers.js';
@@ -22,6 +22,8 @@ import { resolveCodexHome } from '../shared/codex-home.mjs';
 import { readBridgeConfig } from '../bridge/context.mjs';
 import { planService, runAction, SERVICE_NAME } from '../bridge/install-service.mjs';
 import { installBridge } from '../bridge/runtime-checkout.mjs';
+import { runUpdate } from '../bridge/live-update.mjs';
+import { readProcessTable } from '../shared/process-tree.mjs';
 import { RUNTIME_CHECKOUT_DIR } from '../bridge/runtime-paths.mjs';
 import { isValidMachineName, readMachineName, writeMachineName, MACHINE_FIX_CMD } from '../shared/machine.mjs';
 import { accountFile, baseSeat, readSeats, seatDir, seatsFor } from '../shared/seats.mjs';
@@ -511,6 +513,7 @@ export function parseSetupArgs(argv = []) {
   return {
     check: argv.includes('--check'),
     replace: argv.includes('--replace') || argv.includes('-r'),
+    update: argv.includes('--update'),
     initSyncDir: argv.includes('--init-sync-dir'),
     syncDir: idx !== -1 ? argv[idx + 1] : undefined,
     syncDirFlagPresent: idx !== -1,
@@ -906,8 +909,20 @@ if (isMain(import.meta.url)) {
     console.error('ERROR setup must not run as root (sudo): it would leave ~/.claude.json and ~/.claude root-owned. Re-run as your user.');
     process.exitCode = 1;
   } else {
-    const args = parseSetupArgs(process.argv.slice(2));
-    if (args.check) { if (!checkHarnessConfig()) process.exitCode = 1; }
-    else setup(args);
+    const argv = process.argv.slice(2);
+    const options = parseSetupArgs(argv);
+    // --update: fast-forward this checkout, then run its NEW setup (scripts/bridge/live-update.mjs).
+    // The door for a checkout a live session-bridge channel server runs from.
+    if (options.check) {
+      if (!checkHarnessConfig()) process.exitCode = 1;
+    } else if (options.update) {
+      process.exitCode = runUpdate({
+        checkout: sourceDir,
+        table: readProcessTable().table,
+        rerun: () => spawnSync(process.execPath, [path.join(sourceDir, 'scripts', 'setup', 'setup.js'), ...argv.filter((a) => a !== '--update')], { stdio: 'inherit' }).status ?? 1,
+      });
+    } else {
+      setup(options);
+    }
   }
 }
