@@ -13,6 +13,7 @@ import { composeCodexConfigFile, checkCodexConfigFile } from './codex-config-fil
 import { installCodexHooks, inspectCodexHooks } from './codex-hooks.mjs';
 import { readHostInputs } from '../shared/host-inputs.mjs';
 import { installAgyConfig, installAgyStatusLine, installAgyPermissions, installAgyTrustedWorkspaces, agyInstalled } from './agy-config.mjs';
+import { applyHooksStep } from './settings-hooks.mjs';
 import { isMain } from '../shared/is-main.mjs';
 import { isSecretName, REDACTED } from '../shared/secret-name.mjs';
 import { readMarketDir } from '../shared/market-dir.mjs';
@@ -673,6 +674,12 @@ export function setup(options = {}) {
   } else {
     console.log('SYNC  .venv - cc-config own environment matches uv.lock (built beside, link repointed)');
   }
+
+  // The template owns the payload's hooks (settings-hooks.mjs): a re-render carries them, so a
+  // hook script removed from the repo stops being called on every host.
+  const hooksStep = applyHooksStep();
+  console.log(hooksStep.line);
+  if (!hooksStep.ok) counters.errors++;
 
   // The provider catalogue is ai-lab's: copy it into ~/.claude/provider-cache.json, the only
   // thing a launcher reads (scripts/shared/provider-cache.mjs). Before the codex artifacts,
