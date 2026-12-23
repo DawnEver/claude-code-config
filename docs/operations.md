@@ -18,9 +18,9 @@ were `async` run beside the others (the PreToolUse bridge edge) or in one detach
 tool call costs two node processes (pre + post), down from three, and the bridge mirror loses nothing.
 
 The live settings are the sync dir's payload, seeded once from the template: a merged rewiring
-(hooks, and the template's `permissions.deny` rows as a floor) reaches them only through
-`node ~/.claude/scripts/setup/settings-hooks.mjs --apply` (doctor
-reports `payload-hooks-drift` until then). One write serves every workstation, which all link that
+(hooks, and the template's `permissions.deny` rows as a floor) reaches them through every
+`setup.js` run, or alone through `node ~/.claude/scripts/setup/settings-hooks.mjs --apply` (doctor
+reports `payload-hooks-drift` until then; a checkout behind its upstream is refused by both). One write serves every workstation, which all link that
 file, and it may land before a workstation has pulled: the SessionStart command bootstraps
 (`claude-hook.mjs` `hookCommand`). With the entry absent it runs the `sync-hook.js --pull` every
 older checkout has, then the entry; still absent, it exits 0 with a systemMessage naming the

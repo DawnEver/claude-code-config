@@ -2,7 +2,7 @@
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { execFileSync } from '../shared/child-process.mjs';
+import { execFileSync, spawnSync } from '../shared/child-process.mjs';
 import { fileURLToPath } from 'url';
 import { checkMacNotify } from './check-mac-notify.js';
 import { installCliWrappers } from './install-cli-wrappers.js';
@@ -13,6 +13,7 @@ import { composeCodexConfigFile, checkCodexConfigFile } from './codex-config-fil
 import { installCodexHooks, inspectCodexHooks } from './codex-hooks.mjs';
 import { readHostInputs } from '../shared/host-inputs.mjs';
 import { installAgyConfig, installAgyStatusLine, installAgyPermissions, installAgyTrustedWorkspaces, agyInstalled } from './agy-config.mjs';
+import { applyHooksStep } from './settings-hooks.mjs';
 import { isMain } from '../shared/is-main.mjs';
 import { isSecretName, REDACTED } from '../shared/secret-name.mjs';
 import { readMarketDir } from '../shared/market-dir.mjs';
@@ -21,6 +22,8 @@ import { resolveCodexHome } from '../shared/codex-home.mjs';
 import { readBridgeConfig } from '../bridge/context.mjs';
 import { planService, runAction, SERVICE_NAME } from '../bridge/install-service.mjs';
 import { installBridge } from '../bridge/runtime-checkout.mjs';
+import { runUpdate } from '../bridge/live-update.mjs';
+import { readProcessTable } from '../shared/process-tree.mjs';
 import { RUNTIME_CHECKOUT_DIR } from '../bridge/runtime-paths.mjs';
 import { isValidMachineName, readMachineName, writeMachineName, MACHINE_FIX_CMD } from '../shared/machine.mjs';
 import { accountFile, baseSeat, readSeats, seatDir, seatsFor } from '../shared/seats.mjs';
@@ -510,6 +513,7 @@ export function parseSetupArgs(argv = []) {
   return {
     check: argv.includes('--check'),
     replace: argv.includes('--replace') || argv.includes('-r'),
+    update: argv.includes('--update'),
     initSyncDir: argv.includes('--init-sync-dir'),
     syncDir: idx !== -1 ? argv[idx + 1] : undefined,
     syncDirFlagPresent: idx !== -1,
@@ -673,6 +677,12 @@ export function setup(options = {}) {
   } else {
     console.log('SYNC  .venv - cc-config own environment matches uv.lock (built beside, link repointed)');
   }
+
+  // The template owns the payload's hooks (settings-hooks.mjs): a re-render carries them, so a
+  // hook script removed from the repo stops being called on every host.
+  const hooksStep = applyHooksStep();
+  console.log(hooksStep.line);
+  if (!hooksStep.ok) counters.errors++;
 
   // The provider catalogue is ai-lab's: copy it into ~/.claude/provider-cache.json, the only
   // thing a launcher reads (scripts/shared/provider-cache.mjs). Before the codex artifacts,
@@ -899,8 +909,20 @@ if (isMain(import.meta.url)) {
     console.error('ERROR setup must not run as root (sudo): it would leave ~/.claude.json and ~/.claude root-owned. Re-run as your user.');
     process.exitCode = 1;
   } else {
-    const args = parseSetupArgs(process.argv.slice(2));
-    if (args.check) { if (!checkHarnessConfig()) process.exitCode = 1; }
-    else setup(args);
+    const argv = process.argv.slice(2);
+    const options = parseSetupArgs(argv);
+    // --update: fast-forward this checkout, then run its NEW setup (scripts/bridge/live-update.mjs).
+    // The door for a checkout a live session-bridge channel server runs from.
+    if (options.check) {
+      if (!checkHarnessConfig()) process.exitCode = 1;
+    } else if (options.update) {
+      process.exitCode = runUpdate({
+        checkout: sourceDir,
+        table: readProcessTable().table,
+        rerun: () => spawnSync(process.execPath, [path.join(sourceDir, 'scripts', 'setup', 'setup.js'), ...argv.filter((a) => a !== '--update')], { stdio: 'inherit' }).status ?? 1,
+      });
+    } else {
+      setup(options);
+    }
   }
 }
