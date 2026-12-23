@@ -99,15 +99,15 @@
         {
           "name": "Install the macOS interpreter and its Tk",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+          "run": "uv python install 3.14\n\"$(uv python find --managed-python --system 3.14)\" -I -c \"import tkinter; print(tkinter.Tcl().eval('info patchlevel'))\" || { echo \"the managed python 3.14 lacks Tk (#1105)\" >&2; exit 1; }"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }} --all-groups"
+          "run": "uv sync --frozen --python 3.14 --managed-python --all-groups"
         },
         {
           "name": "Build and stamp the natives",
-          "run": "uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }}"
+          "run": "uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen --python 3.14 --managed-python"
         },
         {
           "name": "Install the normal measurement hooks",
@@ -159,11 +159,16 @@
         {
           "name": "Install the macOS interpreter and its Tk",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+          "run": "uv python install 3.14\n\"$(uv python find --managed-python --system 3.14)\" -I -c \"import tkinter; print(tkinter.Tcl().eval('info patchlevel'))\" || { echo \"the managed python 3.14 lacks Tk (#1105)\" >&2; exit 1; }"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }} --all-groups"
+          "run": "uv sync --frozen --python 3.14 --managed-python --all-groups"
+        },
+        {
+          "id": "python",
+          "name": "The interpreter every part runs",
+          "run": "python=\"$(uv run --no-sync python -I -c \"import platform; print(platform.python_version())\")\" && [ -n \"$python\" ] || { echo \"the parts job could not read its own interpreter's version\" >&2; exit 1; }\necho \"python=$python\" >> \"$GITHUB_OUTPUT\""
         },
         {
           "id": "pending",
@@ -185,6 +190,7 @@
       "outputs": {
         "matrix": "${{ steps.matrix.outputs.matrix }}",
         "event": "${{ env.PARTS_EVENT }}",
+        "python": "${{ steps.python.outputs.python }}",
         "pending": "${{ steps.pending.outputs.pending }}"
       },
       "if": "${{ (!(github.event.pull_request.draft || startsWith(github.event.pull_request.title, 'WIP:') || startsWith(github.event.pull_request.title, '[WIP]'))) && ((inputs.measurement_paths == '' && inputs.measurement_sha == '')) }}"
@@ -192,7 +198,8 @@
     "part": {
       "env": {
         "GITHUB_TOKEN": "${{ github.token }}",
-        "LAB_COMMONS_BOX": "${{ github.workspace }}/../box/box.sqlite"
+        "LAB_COMMONS_BOX": "${{ github.workspace }}/../box/box.sqlite",
+        "PARTS_PYTHON": "${{ needs.parts.outputs.python }}"
       },
       "needs": "parts",
       "if": "${{ (!(github.event.pull_request.draft || startsWith(github.event.pull_request.title, 'WIP:') || startsWith(github.event.pull_request.title, '[WIP]'))) && ((inputs.measurement_paths == '' && inputs.measurement_sha == '') && (needs.parts.outputs.matrix != '')) }}",
@@ -200,6 +207,11 @@
       "runs-on": "${{ matrix.runs-on }}",
       "timeout-minutes": 90,
       "steps": [
+        {
+          "name": "The interpreter the parts job resolved",
+          "shell": "bash",
+          "run": "[ -n \"$PARTS_PYTHON\" ] || { echo \"PARTS_PYTHON is empty: the parts job published no python; rerun parts\" >&2; exit 1; }"
+        },
         {
           "uses": "actions/checkout@v4",
           "with": {
@@ -223,11 +235,11 @@
         {
           "name": "Install the macOS interpreter and its Tk",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+          "run": "uv python install \"$PARTS_PYTHON\"\n\"$(uv python find --managed-python --system \"$PARTS_PYTHON\")\" -I -c \"import tkinter; print(tkinter.Tcl().eval('info patchlevel'))\" || { echo \"the managed python \"$PARTS_PYTHON\" lacks Tk (#1105)\" >&2; exit 1; }"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }} --all-groups"
+          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON }} --managed-python --all-groups"
         },
         {
           "name": "Install the GNU userland on macOS",
@@ -235,9 +247,23 @@
           "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install coreutils findutils"
         },
         {
+          "name": "Cache the family Rust toolchain",
+          "if": "${{ matrix.part == 'base' && runner.os == 'Linux' }}",
+          "uses": "actions/cache@v4",
+          "with": {
+            "path": "~/.rustup/toolchains/1.100.0-*\n~/.rustup/update-hashes/1.100.0-*",
+            "key": "rust-1.100.0-clippy-${{ runner.os }}-${{ runner.arch }}"
+          }
+        },
+        {
+          "name": "Install the family Rust toolchain with clippy",
+          "if": "${{ matrix.part == 'base' && runner.os == 'Linux' }}",
+          "run": "rustup toolchain install 1.100.0 --profile minimal --component clippy --no-self-update"
+        },
+        {
           "name": "Sync the part's extras",
           "shell": "bash",
-          "run": "uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }} $(uv run --no-sync python -m dev_lab.dev.depneeds flags --part \"${{ matrix.part }}\")"
+          "run": "uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen --python ${{ env.PARTS_PYTHON }} --managed-python $(uv run --no-sync python -m dev_lab.dev.depneeds flags --part \"${{ matrix.part }}\")"
         },
         {
           "name": "Produce and post the part",
@@ -309,19 +335,18 @@
         {
           "name": "Install the macOS interpreter and its Tk",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+          "run": "uv python install 3.14\n\"$(uv python find --managed-python --system 3.14)\" -I -c \"import tkinter; print(tkinter.Tcl().eval('info patchlevel'))\" || { echo \"the managed python 3.14 lacks Tk (#1105)\" >&2; exit 1; }"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }} --all-groups"
+          "run": "uv sync --frozen --python 3.14 --managed-python --all-groups"
         },
         {
           "name": "Fetch the shard records",
           "uses": "actions/download-artifact@v4",
           "with": {
             "pattern": "shard-*",
-            "path": "${{ runner.temp }}/shard-records",
-            "merge-multiple": true
+            "path": "${{ runner.temp }}/shard-records"
           }
         },
         {
@@ -374,11 +399,11 @@
         {
           "name": "Install the macOS interpreter and its Tk",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+          "run": "uv python install 3.14\n\"$(uv python find --managed-python --system 3.14)\" -I -c \"import tkinter; print(tkinter.Tcl().eval('info patchlevel'))\" || { echo \"the managed python 3.14 lacks Tk (#1105)\" >&2; exit 1; }"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }} --all-groups"
+          "run": "uv sync --frozen --python 3.14 --managed-python --all-groups"
         },
         {
           "name": "Raise every red row as a FIX",
@@ -421,11 +446,11 @@
         {
           "name": "Install the macOS interpreter and its Tk",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+          "run": "uv python install 3.14\n\"$(uv python find --managed-python --system 3.14)\" -I -c \"import tkinter; print(tkinter.Tcl().eval('info patchlevel'))\" || { echo \"the managed python 3.14 lacks Tk (#1105)\" >&2; exit 1; }"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }} --all-groups"
+          "run": "uv sync --frozen --python 3.14 --managed-python --all-groups"
         },
         {
           "name": "Ask the merge tick",
@@ -467,11 +492,11 @@
         {
           "name": "Install the macOS interpreter and its Tk",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+          "run": "uv python install 3.14\n\"$(uv python find --managed-python --system 3.14)\" -I -c \"import tkinter; print(tkinter.Tcl().eval('info patchlevel'))\" || { echo \"the managed python 3.14 lacks Tk (#1105)\" >&2; exit 1; }"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }} --all-groups"
+          "run": "uv sync --frozen --python 3.14 --managed-python --all-groups"
         },
         {
           "name": "tests/security",
@@ -514,11 +539,11 @@
         {
           "name": "Install the macOS interpreter and its Tk",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+          "run": "uv python install 3.14\n\"$(uv python find --managed-python --system 3.14)\" -I -c \"import tkinter; print(tkinter.Tcl().eval('info patchlevel'))\" || { echo \"the managed python 3.14 lacks Tk (#1105)\" >&2; exit 1; }"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }} --all-groups"
+          "run": "uv sync --frozen --python 3.14 --managed-python --all-groups"
         },
         {
           "name": "head gates",
@@ -570,11 +595,11 @@
         {
           "name": "Install the macOS interpreter and its Tk",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+          "run": "uv python install 3.14\n\"$(uv python find --managed-python --system 3.14)\" -I -c \"import tkinter; print(tkinter.Tcl().eval('info patchlevel'))\" || { echo \"the managed python 3.14 lacks Tk (#1105)\" >&2; exit 1; }"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }} --all-groups"
+          "run": "uv sync --frozen --python 3.14 --managed-python --all-groups"
         },
         {
           "id": "ready",
@@ -632,11 +657,11 @@
         {
           "name": "Install the macOS interpreter and its Tk",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+          "run": "uv python install 3.14\n\"$(uv python find --managed-python --system 3.14)\" -I -c \"import tkinter; print(tkinter.Tcl().eval('info patchlevel'))\" || { echo \"the managed python 3.14 lacks Tk (#1105)\" >&2; exit 1; }"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }} --all-groups"
+          "run": "uv sync --frozen --python 3.14 --managed-python --all-groups"
         },
         {
           "name": "Promote main",
