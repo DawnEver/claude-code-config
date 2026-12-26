@@ -251,14 +251,14 @@
           "if": "${{ matrix.part == 'base' && runner.os == 'Linux' }}",
           "uses": "actions/cache@v4",
           "with": {
-            "path": "~/.rustup/toolchains/1.100.0-*\n~/.rustup/update-hashes/1.100.0-*",
-            "key": "rust-1.100.0-clippy-${{ runner.os }}-${{ runner.arch }}"
+            "path": "~/.rustup/toolchains/1.100.1-*\n~/.rustup/update-hashes/1.100.1-*",
+            "key": "rust-1.100.1-clippy-${{ runner.os }}-${{ runner.arch }}"
           }
         },
         {
           "name": "Install the family Rust toolchain with clippy",
           "if": "${{ matrix.part == 'base' && runner.os == 'Linux' }}",
-          "run": "rustup toolchain install 1.100.0 --profile minimal --component clippy --no-self-update"
+          "run": "rustup toolchain install 1.100.1 --profile minimal --component clippy --no-self-update"
         },
         {
           "name": "Sync the part's extras",
