@@ -4,8 +4,8 @@ requires-python = "==3.14.*"
 
 [[package]]
 name = "ai-lab"
-version = "0.0.1.dev848+g2d2485dc0"
-source = { git = "https://github.com/DawnEver/ai-lab.git?branch=integrate%2Fmain#2d2485dc0fedb475a7f1399e36664b9595f6f329" }
+version = "0.0.1.dev850+gf2c532db1"
+source = { git = "https://github.com/DawnEver/ai-lab.git?branch=integrate%2Fmain#f2c532db10e6f002baa6e55b5921c6df5646b967" }
 dependencies = [
     { name = "lab-commons", extra = ["paths"] },
 ]
@@ -191,8 +191,8 @@ wheels = [
 
 [[package]]
 name = "dev-lab"
-version = "0.0.1.dev8981+gb29ee4fd6"
-source = { git = "https://github.com/DawnEver/dev-lab.git?branch=integrate%2Fmain#b29ee4fd6cc18752225251f31f45d5af2ec72c8b" }
+version = "0.0.1.dev8984+ga9259800d"
+source = { git = "https://github.com/DawnEver/dev-lab.git?branch=integrate%2Fmain#a9259800d6ad9b0a3cc604fe7a4ef6cfa5be66b7" }
 dependencies = [
     { name = "cryptography" },
     { name = "lab-commons", extra = ["io", "paths", "structured", "units"] },
