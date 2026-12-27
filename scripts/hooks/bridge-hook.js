@@ -19,14 +19,15 @@
 // "The claude process"), so a session whose id is new to the adapter -- /clear, /resume, a fork,
 // an agent-view resume -- routes on its first call, with no process-table query on any hook.
 //
-// EVERY HOOK < 5 s, FOR THE WHOLE EVENT (user ruling D24, 2026-11-17), AND THE MIRROR LOSES NOTHING:
+// EVERY HOOK < 5 s, FOR THE WHOLE EVENT (user ruling D24, 2026-11-17), AND NO PROMPT OR ANSWER IS LOST:
 // a hook makes at most ONE call, bounded by CALL_MS. A call the daemon did not take (down,
-// restarting, hung) or could not route yet (its channel not registered) is appended to the spool
-// and a detached sender (`--send-spool`, one at a time by its lease, started by ANY hook run that
-// finds the spool pending) delivers it, retrying until the daemon routes and acks it (see "The
-// spool"); while a session has spooled calls its hooks append instead of calling, so each
+// restarting, hung) or could not route yet (its channel not registered) is spooled
+// (bridge-spool.mjs) and a detached sender (`--send-spool`, one at a time by its lease, started by
+// ANY hook run that finds the spool pending) delivers it, retrying until the daemon routes and
+// acks it; while a session has spooled calls its hooks append instead of calling, so each
 // session's calls keep their order. Replays are marked, so the adapter never hands them the
 // session's queued Telegram messages: only a live Stop call can.
+// A transcript is read in chunks (jsonl-reader.mjs): it runs to hundreds of MB.
 // A session Claude Code gives no channel (an agent-view or background session, ccds, no flag) has
 // its Telegram messages queued by the daemon (on disk: a daemon restart loses none); the Stop call
 // gets them back and blocks the stop with them, so the session continues with those messages as
@@ -43,36 +44,17 @@ import fs from 'fs';
 import net from 'net';
 import path from 'path';
 import { spawn } from '../shared/child-process.mjs';
-import { createHash } from 'crypto';
 import { fileURLToPath } from 'url';
 import { isMain } from '../shared/is-main.mjs';
 import { isLocalOnly } from '../shared/local-only.mjs';
-import { isAlive } from '../shared/owner-lock.mjs';
-import { RUNTIME_FILE, SPOOL_NAMES } from '../bridge/runtime-paths.mjs';
+import { jsonlBatches } from '../shared/jsonl-reader.mjs';
+import { RUNTIME_FILE } from '../bridge/runtime-paths.mjs';
+import { hold, outcomeOf, queueBacklog, senderLive, sendSpool, sessionPending, spool, spoolPending } from './bridge-spool.mjs';
 
 /** The one daemon call a hook makes: a healthy daemon answers in milliseconds. */
 export const CALL_MS = 1000;
 // Hard exit: one call, the output flush and the sender start. The settings hook timeout (5 s) exceeds it.
 const RUN_MS = CALL_MS + 1500;
-const inRuntime = (name) => path.join(path.dirname(RUNTIME_FILE), SPOOL_NAMES[name]);
-const SPOOL_FILE = inRuntime('spool');
-const INFLIGHT_FILE = inRuntime('inflight');
-const SESSIONS_DIR = inRuntime('sessions');
-const HELD_FILE = inRuntime('held');
-const LEASE_FILE = inRuntime('lease');
-/** A sender renews its lease every loop; one older than this died. */
-export const LEASE_STALE_MS = 30_000;
-const SENDER_LIFETIME_MS = 10 * 60000;   // then any next hook that finds the spool pending starts another
-const SENDER_LINGER_MS = 3000;           // an idle sender waits this long for the next call
-const RETRY_MAX_MS = 5000;
-// A hook that opened the spool just before the sender renamed it finishes its one-line append
-// into the claimed file within microseconds; the sender reads the claimed file only after this.
-const CLAIM_GRACE_MS = 500;
-const COMPACT_EVERY = 200;               // acked entries before the in-flight file is rewritten
-// The daemon's definite refusals (JSON-RPC invalid params, unknown method): retrying cannot help,
-// so the entry is HELD (kept in spool.held.jsonl, counted by doctor). Every other answer -- none,
-// a hang, unauthorized (a token rotating with a restart), a result without ok -- is no ack: retried.
-const REFUSED = new Set([-32602, -32601]);
 const NOTIFICATION_STATES = { permission_prompt: 'waiting-approval', elicitation_dialog: 'waiting-input', idle_prompt: 'idle' };
 
 /** How a Telegram message delivered through the Stop hook begins (deliverOutput writes it). */
@@ -92,7 +74,7 @@ const isRealUser = (e) => {
   return Array.isArray(c) && c.some((b) => b?.type === 'text');
 };
 
-/** The entries of a JSONL transcript; a partial line is skipped. */
+/** The entries of a JSONL text; a partial line is skipped. */
 export function parseJsonl(jsonl) {
   const entries = [];
   for (const l of String(jsonl).split('\n')) {
@@ -104,18 +86,28 @@ export function parseJsonl(jsonl) {
 
 const entriesOf = (t) => (Array.isArray(t) ? t : parseJsonl(t));
 
-/** Assistant text blocks after the last real user message of a transcript (JSONL, or its entries). */
-export function turnTexts(transcript) {
-  const entries = entriesOf(transcript);
-  let start = 0;
-  for (let i = entries.length - 1; i >= 0; i--) if (isRealUser(entries[i])) { start = i + 1; break; }
-  const texts = [];
-  for (const e of entries.slice(start)) {
-    if (e?.type !== 'assistant' || !Array.isArray(e.message?.content)) continue;
-    for (const b of e.message.content) if (b?.type === 'text' && b.text?.trim()) texts.push(b.text.trim());
-  }
-  return texts;
+/** Feed `readers` ({push, result}) every entry of a transcript file, held a chunk at a time; their results. */
+function readTranscript(file, ...readers) {
+  try { for (const entries of jsonlBatches(file)) for (const e of entries) for (const r of readers) r.push(e); } catch { /* none */ }
+  return readers.map((r) => r.result());
 }
+
+/** Read `transcript` (JSONL, or its entries) with one reader. */
+const readAll = (transcript, reader) => { for (const e of entriesOf(transcript)) reader.push(e); return reader.result(); };
+
+/** Assistant text blocks after the last real user message of a transcript. */
+function turnTextsReader() {
+  let texts = [];
+  return {
+    push(e) {
+      if (isRealUser(e)) { texts = []; return; }
+      if (e?.type !== 'assistant' || !Array.isArray(e.message?.content)) return;
+      for (const b of e.message.content) if (b?.type === 'text' && b.text?.trim()) texts.push(b.text.trim());
+    },
+    result: () => texts,
+  };
+}
+export const turnTexts = (transcript) => readAll(transcript, turnTextsReader());
 
 // What Claude Code writes when it starts a background task (a shell, an agent) and
 // when one ends (a task notification, or TaskStop's result: a stopped task gets none), each
@@ -146,18 +138,18 @@ function taskTexts(e) {
  * do not outlive their claude process, so a start older than `maxAgeMs` (a resumed session's
  * old shells) no longer counts.
  */
-export function backgroundTasks(transcript, { now = Date.now(), maxAgeMs = 24 * 3600000 } = {}) {
+function backgroundTasksReader({ now = Date.now(), maxAgeMs = 24 * 3600000 } = {}) {
   const calls = new Map();   // tool call id -> {kind, label, at} of a task tool's call
   const open = new Map();    // task id -> its task, keyed so its end finds it
-  for (const e of entriesOf(transcript)) {
+  const push = (e) => {
     const at = Date.parse(e.timestamp);
-    if (e.type === 'assistant' && Array.isArray(e.message?.content)) {
+    const fresh = !(now - at > maxAgeMs);
+    if (fresh && e.type === 'assistant' && Array.isArray(e.message?.content)) {
       for (const b of e.message.content) {
         const kind = b?.type === 'tool_use' && TASK_TOOLS[b.name];
         if (kind) calls.set(b.id, { kind, label: taskLabel(kind, b.input), at });
       }
     }
-    const fresh = !(now - at > maxAgeMs);
     for (const [t, toolUseId] of taskTexts(e)) {
       const s = TASK_STARTED.exec(t);
       if (s && fresh) {
@@ -167,10 +159,12 @@ export function backgroundTasks(transcript, { now = Date.now(), maxAgeMs = 24 * 
       }
       const d = TASK_ENDED.exec(t);
       if (d) open.delete(d[1] ?? d[2]);
+      if (toolUseId) calls.delete(toolUseId);   // returned: nothing asks for its call again
     }
-  }
-  return [...open.values()];
+  };
+  return { push, result: () => [...open.values()] };
 }
+export const backgroundTasks = (transcript, options) => readAll(transcript, backgroundTasksReader(options));
 
 // The line a task-starting tool result begins with, naming the task id TaskStop takes: a
 // monitor's, a background shell's, an agent's.
@@ -181,23 +175,25 @@ const TASK_ID_STARTED = /^(?:Monitor started \(task ([A-Za-z0-9]+)|Command runni
  * or null. A TaskStop names the task, not the call: this joins the two, so a monitor stopped
  * early ends now rather than at its deadline.
  */
-export function taskCallOf(transcript, taskId) {
-  for (const e of entriesOf(transcript)) {
-    for (const [t, toolUseId] of taskTexts(e)) {
-      if (!toolUseId) continue;
-      const m = TASK_ID_STARTED.exec(t);
-      if (m && (m[1] ?? m[2] ?? m[3]) === taskId) return toolUseId;
-    }
-  }
-  return null;
+function taskCallReader(taskId) {
+  let call = null;
+  return {
+    push(e) {
+      if (call) return;
+      for (const [t, toolUseId] of taskTexts(e)) {
+        const m = toolUseId && TASK_ID_STARTED.exec(t);
+        if (m && (m[1] ?? m[2] ?? m[3]) === taskId) { call = toolUseId; return; }
+      }
+    },
+    result: () => call,
+  };
 }
 
 /** The end a returned TaskStop reports for the task it stopped, or null. */
 function stoppedTask(payload) {
   const taskId = payload.tool_input?.task_id ?? payload.tool_input?.shell_id;
   if (typeof taskId !== 'string' || !taskId || typeof payload.transcript_path !== 'string') return null;
-  let id = null;
-  try { id = taskCallOf(fs.readFileSync(payload.transcript_path, 'utf8'), taskId); } catch { /* none */ }
+  const [id] = readTranscript(payload.transcript_path, taskCallReader(taskId));
   return id ? { op: 'end', id, status: 'stopped' } : null;
 }
 
@@ -253,13 +249,9 @@ export function mirrorFor(payload) {
   }
   if (payload?.hook_event_name === 'Stop') {
     // The transcript may lag the last message; last_assistant_message never does.
-    // Read and parsed once: a long session's transcript runs to tens of MB, and Stop is sync.
-    let entries = [];
-    if (payload.transcript_path) try { entries = parseJsonl(fs.readFileSync(payload.transcript_path, 'utf8')); } catch { /* none */ }
-    const texts = turnTexts(entries);
+    const [texts, background] = readTranscript(payload.transcript_path, turnTextsReader(), backgroundTasksReader());
     const last = typeof payload.last_assistant_message === 'string' ? payload.last_assistant_message.trim() : '';
     if (last && texts.at(-1) !== last) texts.push(last);
-    const background = backgroundTasks(entries);
     // A turn with no text still ends: idle, and its background tasks (none ends every other).
     return { ...base, kind: 'final', texts, background };
   }
@@ -329,193 +321,34 @@ export function callHub(method, params, { runtimeFile = RUNTIME_FILE, timeoutMs 
   });
 }
 
-/// ── The spool ──
-// THE MIRROR LOSES NOTHING (standing user ruling): DELIVERY IS THE ONLY WAY AN ENTRY LEAVES. There is
-// no age or count eviction and no timed drop anywhere on the way: an entry leaves the spool only once
-// the daemon ROUTED and acked it (`ok: true`, not `routed: false` -- a call for a channel not
-// registered yet waits here, never in the daemon's memory), or acked it as a nested session's (one
-// the bridge deliberately does not mirror). An entry the daemon refuses, one whose claude process
-// has exited unrouted (its channel can never come back), and a torn line go to the held file --
-// kept, and counted by doctor.
-// Hooks append (one write per call, O_APPEND) and mark their session pending; only the lease holder
-// (the sender) moves lines out: it claims the spool by rename into its in-flight file (merging any
-// claim a dead sender left) and sends it oldest first, PER SESSION -- a session it cannot deliver
-// to yet keeps its entries, in order, while every other session's flow on. Delivered entries are
-// compacted away every COMPACT_EVERY and at each pass's end; a crash in between re-sends delivered
-// entries (the adapter drops a final it already sent), never skips an undelivered one.
-
-/** Keep a call the daemon did not take, for the sender to deliver. */
-export function spool(call, { file = SPOOL_FILE, now = Date.now() } = {}) {
-  try { fs.appendFileSync(file, JSON.stringify({ at: now, call }) + '\n'); } catch { /* best effort */ }
-}
-
-/** A spool file's lines: its entries oldest first, and the raw lines that are not one (torn or foreign). */
-function splitSpool(file) {
-  let text = '';
-  try { text = fs.readFileSync(file, 'utf8'); } catch { return { entries: [], torn: [] }; }
-  const entries = [], torn = [];
-  for (const l of text.split('\n')) {
-    if (!l.trim()) continue;
-    try { const e = JSON.parse(l); if (e?.call) entries.push(e); else torn.push(l); } catch { torn.push(l); }
-  }
-  return { entries, torn };
-}
-
-/** The entries of a spool file, oldest first (a torn line is not an entry; the sender holds it). */
-export const readSpool = (file) => splitSpool(file).entries;
-
-const writeLines = (file, entries) => {
-  if (!entries.length) { fs.rmSync(file, { force: true }); return; }
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, entries.map((e) => JSON.stringify(e)).join('\n') + '\n');
-  fs.renameSync(tmp, file);
-};
-
-const hold = (held, lines) => { if (lines.length) fs.appendFileSync(held, lines.join('\n') + '\n'); };
-
-// A session with spooled calls: its hooks append behind them instead of calling, so its calls keep
-// their order while other sessions call directly. One empty file per session in `sessions`.
-const markerOf = (sessions, sessionId) => path.join(sessions, createHash('sha1').update(String(sessionId ?? '')).digest('hex').slice(0, 16));
-/** Mark `sessionId` as having spooled calls. */
-export function markPending(sessionId, { sessions = SESSIONS_DIR } = {}) {
-  try { fs.mkdirSync(sessions, { recursive: true }); fs.writeFileSync(markerOf(sessions, sessionId), ''); } catch { /* the spool still keeps the call */ }
-}
-/** Does `sessionId` have spooled calls? */
-export const sessionPending = (sessionId, { sessions = SESSIONS_DIR } = {}) => fs.existsSync(markerOf(sessions, sessionId));
-
-/** Clear the markers of sessions with nothing left, once no unclaimed call can name them. */
-function clearMarkers(sessions, left, file) {
-  if (fs.existsSync(file)) return;
-  let names = [];
-  try { names = fs.readdirSync(sessions); } catch { return; }
-  const keep = new Set([...left].map((id) => path.basename(markerOf(sessions, id))));
-  for (const n of names) if (!keep.has(n)) fs.rmSync(path.join(sessions, n), { force: true });
-}
-
-/**
- * Move the hooks' spool, and any claim a dead sender left (`<spool>.<pid>`), behind the in-flight
- * file; torn lines go to the held file. False when the spool could not be claimed now.
- */
-async function claimSpool(file, inflight, held, graceMs, sleep) {
-  const dir = path.dirname(file), base = path.basename(file);
-  const orphans = () => { try { return fs.readdirSync(dir).filter((n) => /^\d+$/.test(n.slice(base.length + 1)) && n.startsWith(`${base}.`)).sort(); } catch { return []; } };
-  let claimedNow = false;
-  if (fs.existsSync(file)) {
-    try { fs.renameSync(file, `${file}.${process.pid}`); claimedNow = true; } catch { /* a hook holds it: next loop */ }
-  }
-  const claims = orphans();
-  if (!claims.length) return !fs.existsSync(file);
-  if (claimedNow && graceMs) await sleep(graceMs);   // a hook mid-append finishes into the claimed file
-  const merged = readSpool(inflight);
-  for (const n of claims) {
-    const { entries, torn } = splitSpool(path.join(dir, n));
-    merged.push(...entries);
-    hold(held, torn);
-  }
-  writeLines(inflight, merged);
-  for (const n of claims) fs.rmSync(path.join(dir, n), { force: true });
-  return true;
-}
-
-function takeLease(lease, now = Date.now()) {
-  try { fs.writeFileSync(lease, String(process.pid), { flag: 'wx' }); return true; } catch { /* held */ }
-  try {
-    if (now - fs.statSync(lease).mtimeMs < LEASE_STALE_MS) return false;
-    fs.rmSync(lease, { force: true });
-    fs.writeFileSync(lease, String(process.pid), { flag: 'wx' });
-    return true;
-  } catch { return false; }
-}
-
-const renew = (lease) => { try { const t = new Date(); fs.utimesSync(lease, t, t); } catch { /* gone: the loop ends */ } };
-
-/**
- * What a daemon answer means for a call: delivered (routed and acked, or a nested session's, which
- * the bridge does not mirror), refused for good, unrouted (its channel not registered), or not
- * taken (retry).
- */
-export function outcomeOf(r) {
-  if (r?.ok === true && (r.routed !== false || r.nested === true)) return 'delivered';
-  if (REFUSED.has(r?.error?.code)) return 'refused';
-  return r?.ok === true ? 'unrouted' : 'retry';
-}
-
-/**
- * THE SENDER: deliver the spool oldest first, per session, each call marked as a replay. An entry
- * leaves only once delivered; a refusal, or an unrouted call whose claude process has exited,
- * holds it; anything else keeps it (and the rest of its session) for the next pass, with backoff
- * up to RETRY_MAX_MS while no pass delivers, until `lifetimeMs` -- then any hook that finds the
- * spool pending starts the next sender. Idle for `lingerMs`, it ends. One at a time, by `lease`.
- */
-export async function sendSpool({ file = SPOOL_FILE, inflight = INFLIGHT_FILE, held = HELD_FILE, lease = LEASE_FILE, sessions = SESSIONS_DIR,
-  now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), lifetimeMs = SENDER_LIFETIME_MS, lingerMs = SENDER_LINGER_MS,
-  claimGraceMs = CLAIM_GRACE_MS, send = (c) => callHub('mirror', c), runtimeFile = RUNTIME_FILE, alive = isAlive } = {}) {
-  const start = now();
-  // A hook that appended just as this sender let its lease go saw the lease still fresh and
-  // started none: look again after letting go, and carry on while the spool has a line.
-  while (now() - start < lifetimeMs && fs.existsSync(runtimeFile) && takeLease(lease)) {
-    let idleSince = now(), backoff = 500;
-    try {
-      while (now() - start < lifetimeMs) {
-        renew(lease);
-        await claimSpool(file, inflight, held, claimGraceMs, sleep);
-        const entries = readSpool(inflight);
-        if (!entries.length) {
-          clearMarkers(sessions, new Set(), file);
-          if (!fs.existsSync(file) && now() - idleSince >= lingerMs) break;
-          await sleep(200);
-          continue;
-        }
-        if (!fs.existsSync(runtimeFile)) break;   // the bridge is uninstalled: the spool waits
-        const keep = [], waiting = new Set();
-        let passed = 0;
-        for (let i = 0; i < entries.length; i++) {
-          const e = entries[i], key = String(e.call.sessionId ?? '');
-          if (waiting.has(key) || now() - start >= lifetimeMs) { keep.push(e); continue; }
-          renew(lease);
-          const outcome = outcomeOf(await send({ ...e.call, replay: true }));
-          const gone = outcome === 'unrouted' && Number(e.call.claudePid) > 0 && !alive(Number(e.call.claudePid));
-          if (outcome === 'refused' || gone) hold(held, [JSON.stringify(e)]);   // kept before it is passed
-          if (outcome === 'delivered' || outcome === 'refused' || gone) {
-            if (++passed % COMPACT_EVERY === 0) writeLines(inflight, [...keep, ...entries.slice(i + 1)]);
-          } else {
-            waiting.add(key);   // this session's later calls wait behind it
-            keep.push(e);
-          }
-        }
-        if (passed) writeLines(inflight, keep);
-        clearMarkers(sessions, waiting, file);
-        if (passed) { backoff = 500; idleSince = now(); continue; }
-        await sleep(backoff);
-        backoff = Math.min(backoff * 2, RETRY_MAX_MS);
-      }
-    } finally {
-      fs.rmSync(lease, { force: true });
-    }
-    if (!fs.existsSync(file)) return;
-  }
-}
-
 /** Start the detached sender unless one holds a fresh lease. True when one was started. */
-export function startSender({ lease = LEASE_FILE, now = Date.now(), start = () => spawn(process.execPath,
+export function startSender({ live = senderLive(), start = () => spawn(process.execPath,
   [fileURLToPath(import.meta.url), '--send-spool'], { detached: true, stdio: 'ignore', windowsHide: true }).on('error', () => {}).unref() } = {}) {
-  try { if (now - fs.statSync(lease).mtimeMs < LEASE_STALE_MS) return false; } catch { /* no sender */ }
+  if (live) return false;
   try { start(); return true; } catch { return false; }
 }
 
-const spoolPending = () => fs.existsSync(SPOOL_FILE) || fs.existsSync(INFLIGHT_FILE);
-
 // Delivery never waits for a particular event: EVERY run of this hook (prompt, tool call, stop,
-// notification) that finds the spool pending and no live sender starts the one detached
-// sender. Two stats when nothing is pending.
+// notification) that finds no live sender and the spool pending starts the one detached sender.
 let senderStarted = false;
-const ensureSender = () => { if (!senderStarted && spoolPending()) senderStarted = startSender(); };
+const ensureSender = () => { if (!senderStarted && !senderLive() && spoolPending()) senderStarted = startSender(); };
 
-/** Content and task facts are worth delivering late; a bare state change is superseded by the next hook. */
-const spoolable = (call) => call.kind !== 'activity' || Boolean(call.text) || Boolean(call.task);
+/** `--queue-backlog <file> [--dry-run]`: queue a kept file's prompts and answers for the sender, and say what it held. */
+function queueKept(file, dryRun) {
+  if (!file || !fs.existsSync(file)) {
+    console.error('usage: node scripts/hooks/bridge-hook.js --queue-backlog <file> [--dry-run]  (a file of {at, call} lines, e.g. ~/.claude/bridge/spool.held.jsonl)');
+    process.exitCode = 2;
+    return;
+  }
+  const r = queueBacklog(path.resolve(file), { dryRun });
+  console.log(`${dryRun ? 'would queue' : 'queued'} ${r.queued} prompts, answers and notices of ${r.sessions} sessions; ${r.activity} activity records are stale and stay behind`);
+  if (!dryRun) { ensureSender(); console.log(`kept as ${path.basename(file)}.queued`); }
+}
 
 async function main() {
-  if (process.argv.includes('--send-spool')) { await sendSpool(); return; }
+  if (process.argv.includes('--send-spool')) { await sendSpool({ send: (c) => callHub('mirror', c) }); return; }
+  const backlog = process.argv.indexOf('--queue-backlog');
+  if (backlog > 0) { queueKept(process.argv[backlog + 1], process.argv.includes('--dry-run')); return; }
   // A local-only session (ccla) is never mirrored: its prompts and answers stay on this machine.
   if (isLocalOnly()) return;
   // Most entries run async, so calls can reach the daemon out of order: the stamp orders them.
@@ -525,19 +358,20 @@ async function main() {
   let raw = '';
   for await (const c of process.stdin) raw += c;
   const payload = JSON.parse(raw || '{}');
-  setTimeout(() => process.exit(0), RUN_MS).unref();
   const claudePid = claudePidOfHook();
   const route = { ...(typeof payload.transcript_path === 'string' && payload.transcript_path ? { transcriptPath: payload.transcript_path } : {}),
     ...(claudePid ? { claudePid } : {}) };
   const mirror = mirrorFor(payload);
   if (!mirror) return;
+  // From here on: reading a large transcript above must not use up the time the call has.
+  setTimeout(() => process.exit(0), RUN_MS).unref();
   const call = { ...mirror, ...route, at };
   // This session's spooled calls go first: this one joins them, so the daemon sees its calls in order.
   const r = sessionPending(call.sessionId) ? null : await callHub('mirror', call);
   const outcome = outcomeOf(r);
   if (outcome !== 'delivered') {
-    if (outcome === 'refused') hold(HELD_FILE, [JSON.stringify({ at, call })]);   // kept and counted, never dropped
-    else if (spoolable(call)) { markPending(call.sessionId); spool(call); }
+    if (outcome === 'refused') hold([JSON.stringify({ at, call })]);   // kept and counted, never dropped
+    else spool(call, { now: at });
     ensureSender();
     return;
   }
@@ -545,4 +379,4 @@ async function main() {
   if (out) await new Promise((done) => process.stdout.write(JSON.stringify(out), done));
 }
 
-if (isMain(import.meta.url)) main().catch(() => {}).finally(() => process.exit(0));
+if (isMain(import.meta.url)) main().catch(() => {}).finally(() => process.exit());

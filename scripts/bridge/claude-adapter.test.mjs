@@ -591,6 +591,15 @@ test('handoff: the relaunch\'s first hook naming its transcript also moves the s
   old.destroy(); fresh.destroy();
 }));
 
+test('transcriptName: a line longer than its chunk is passed, not read again at every hook', async () => {
+  const { transcriptName } = await import('./claude-adapter.mjs');
+  const file = path.join(tempDir('named-long-'), 't.jsonl');
+  fs.writeFileSync(file, `{"type":"user","image":"${'A'.repeat(9_000_000)}"}\n{"type":"custom-title","customTitle":"Named"}\n`);
+  const s = transcriptName(file);
+  assert.equal(s.name, 'Named');
+  assert.equal(s.at, fs.statSync(file).size);
+});
+
 test('transcriptName: /rename beats the generated title, read on incrementally', async () => {
   const { transcriptName } = await import('./claude-adapter.mjs');
   const dir = tempDir('tname-');

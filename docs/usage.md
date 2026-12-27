@@ -74,12 +74,15 @@ Tokens mean the same on every host: `input` uncached, `cache_read`, `cache_write
 - The bridge daemon runs it, only on a host with a dashboard configured (`bridge.dashboard`,
   docs/dashboard.md): the same host token signs every request. First round a minute after
   start; then every 5 min.
-- The cursor keeps, per transcript, its size, mtime and how many rows were sent. A changed
-  file is parsed again and its rows from the last sent one onwards go out again (only the last
-  turn can still grow); the store upserts by `(agent, session, turn, model)`. The cursor moves
+- The cursor keeps, per transcript, its size, mtime and how many rows were sent. Of a changed
+  file, the rows from the last sent one onwards go out again (only the last turn can still grow); the store upserts by `(agent, session, turn, model)`. The cursor moves
   only after the store accepted the whole batch, so a failure loses nothing.
 - First run: the whole backlog on disk, in rounds of about 2000 rows. About 3 min for 1.4 GB
-  of transcripts; the parse yields between files, so the daemon keeps serving Telegram.
+  of transcripts; the parse yields between chunks, so the daemon keeps serving Telegram.
+- Memory: a transcript is read in 1 MB chunks, and the parser of one still being written is kept
+  with its position until the file is quiet for an hour, so a round reads what was appended, not
+  the file. After a daemon restart each growing file is read once from its start. (Reading every
+  changed transcript whole, 0.9 GB per round, held the daemon at 1 to 1.5 GB, 2026-12-26.)
 - Size: about 300 rows a day per busy machine, about 50 MB a year. D1's free tier is 5 GB.
 - Budget (free tier: 100k rows written, 5M read a day). D1 counts every row a query scans, so
   no reader of the Usage tab scans `turns`: triggers roll each turn into `usage_hours` (one row

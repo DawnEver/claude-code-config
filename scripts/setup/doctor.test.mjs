@@ -111,26 +111,39 @@ test('doctor detects native updates that leave a cache root but delete its prote
   assert.equal(checkProtectedCodexCaches({ codexHome: home })[0].level, 'WARN');
 });
 import { CLAUDE_LINKS } from './setup.js';
+import { sendSpool, spool } from '../hooks/bridge-spool.mjs';
 import { tempDir } from '../shared/temp-dir.mjs';
 
-test('checkBridgeSpool: a held entry FAILs with its count; a backlog older than 15 min WARNs', () => {
+test('checkBridgeSpool: a held entry and a session long without a channel FAIL; a backlog older than 15 min and a kept file WARN', async () => {
   const dir = tempDir('doctor-spool-');
   const now = Date.parse('2026-11-17T12:00:00Z');
-  const line = (at) => JSON.stringify({ at, call: { kind: 'prompt', text: 'x' } });
-  try {
-    assert.deepEqual(checkBridgeSpool({ dir, now }), [], 'an empty spool is healthy');
-    fs.writeFileSync(path.join(dir, 'spool.inflight.jsonl'), line(now - 60000) + '\n');
-    assert.deepEqual(checkBridgeSpool({ dir, now }), [], 'a minute-old backlog is not stalled');
-    fs.writeFileSync(path.join(dir, 'spool.inflight.jsonl'), [line(now - 3600000), line(now - 60000)].join('\n') + '\n');
-    const stalled = checkBridgeSpool({ dir, now });
-    assert.equal(stalled.length, 1, 'PLANTED CONTROL: an hour-old undelivered line is a stalled backlog');
-    assert.equal(stalled[0].level, 'WARN');
-    assert.match(stalled[0].title, /^2 mirror calls wait for the bridge, the oldest 60 min/);
-    fs.writeFileSync(path.join(dir, 'spool.held.jsonl'), line(now) + '\n');
-    const held = checkBridgeSpool({ dir, now }).find((f) => f.id === 'bridge-spool-held');
-    assert.equal(held.level, 'FAIL');
-    assert.match(held.title, /^1 mirror call the bridge could not deliver is kept/);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  const call = (sessionId) => ({ sessionId, claudePid: 7, kind: 'prompt', text: 'secret text' });
+  const line = (at) => JSON.stringify({ at, call: call('h') });
+  const check = () => checkBridgeSpool({ dir, now });
+  assert.deepEqual(check(), [], 'an empty spool is healthy');
+  spool(call('young'), { root: dir, now: now - 60000 });
+  assert.deepEqual(check(), [], 'a minute-old backlog is not stalled');
+  spool(call('S-old'), { root: dir, now: now - 3600000 });
+  spool(call('S-old'), { root: dir, now: now - 60000 });
+  const [stalled, ...none] = check();
+  assert.equal(none.length, 0, 'PLANTED CONTROL: an hour-old undelivered call is a stalled backlog');
+  assert.deepEqual([stalled.level, stalled.id], ['WARN', 'bridge-spool-pending']);
+  assert.match(stalled.title, /^1 session.*S-old \(process 7\): 2 mirror calls, the oldest 60 min$/);
+  assert.doesNotMatch(stalled.title, /secret/, 'who waits, never what was said');
+  fs.writeFileSync(path.join(dir, 'runtime.json'), '{}');
+  let t = 0;
+  await sendSpool({ root: dir, send: async () => ({ ok: true, routed: false }), alive: () => true, now: () => t, sleep: async (ms) => { t += ms; }, lifetimeMs: 100 });
+  const silent = check().find((f) => f.id === 'bridge-session-silent');
+  assert.equal(silent.level, 'FAIL', 'the daemon answers and no channel takes it: the session is silent, and SessionStart says so');
+  assert.match(silent.detail, /\/mcp/);
+  fs.writeFileSync(path.join(dir, 'spool.held.jsonl'), line(now) + '\n');
+  const held = check().find((f) => f.id === 'bridge-spool-held');
+  assert.equal(held.level, 'FAIL');
+  assert.match(held.title, /^1 mirror call the bridge could not deliver is kept/);
+  fs.writeFileSync(path.join(dir, 'spool.backlog-1.jsonl'), line(now) + '\n' + line(now) + '\n');
+  const kept = check().find((f) => f.id === 'bridge-spool-backlog');
+  assert.equal(kept.level, 'WARN');
+  assert.match(kept.title, /holds 2 mirror calls/);
 });
 
 test('checkBridgeRevision is read-only and distinguishes inactive, unknown, current and stale code', () => {

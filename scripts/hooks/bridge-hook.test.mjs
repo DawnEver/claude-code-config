@@ -6,8 +6,8 @@ import path from 'path';
 import net from 'net';
 import { spawn } from '../shared/child-process.mjs';
 import { fileURLToPath } from 'url';
-import { turnTexts, backgroundTasks, parseJsonl, mirrorFor, deliverOutput, callHub, spool, readSpool,
-  sendSpool, startSender, claudePidOfHook, outcomeOf, CALL_MS, LEASE_STALE_MS } from './bridge-hook.js';
+import { turnTexts, backgroundTasks, parseJsonl, mirrorFor, deliverOutput, callHub, startSender, claudePidOfHook, CALL_MS } from './bridge-hook.js';
+import { sessionPending, spool, spoolPending, waitingSessions } from './bridge-spool.mjs';
 import { ClaudeAdapter } from '../bridge/claude-adapter.mjs';
 import { tempDir } from '../shared/temp-dir.mjs';
 
@@ -180,7 +180,7 @@ test('a missed SessionStart is healed by the next UserPromptSubmit: the hook nam
     assert.deepEqual(live.prompts, [['boot', 'after clear']], 'its first prompt routes to the session of its claude process');
     await runHook(home, { hook_event_name: 'UserPromptSubmit', session_id: 'unnamed-id', prompt: 'no process named' });
     assert.deepEqual(live.prompts, [['boot', 'after clear']], 'PLANTED CONTROL: a hook naming no process routes nothing...');
-    assert.ok(readSpool(path.join(bridge, 'spool.jsonl')).concat(readSpool(path.join(bridge, 'spool.inflight.jsonl'))).some((e) => e.call.text === 'no process named'),
+    assert.ok(sessionPending('unnamed-id', { root: bridge }),
       '...and its call is spooled, never dropped');
   } finally {
     await live.close();
@@ -212,161 +212,12 @@ test('deliverOutput blocks the stop with the queued Telegram messages', () => {
 // Every hook < 5 s for the whole event (user ruling D24): the hook makes at most ONE bounded call,
 // spools what the daemon did not take, and a detached sender delivers the spool in order.
 
-const spoolFiles = (dir) => {
-  const runtimeFile = path.join(dir, 'runtime.json');
-  fs.writeFileSync(runtimeFile, '{}');
-  return { file: path.join(dir, 'spool.jsonl'), inflight: path.join(dir, 'spool.inflight.jsonl'), cursor: path.join(dir, 'spool.inflight.cursor'),
-    held: path.join(dir, 'spool.held.jsonl'), lease: path.join(dir, 'spool.lease'), runtimeFile, claimGraceMs: 0 };
-};
-
-// The mirror loses nothing (standing user ruling): delivery is the ONLY way an entry leaves the
-// spool -- no age or count eviction; an entry the daemon refuses is held and surfaced, never dropped.
-
-test('delivery is the only way out: 1,500 entries older than a day all reach the daemon, in order', async () => {
-  const dir = tempDir('bh-spool-');
-  const f = spoolFiles(dir);
-  const old = Date.now() - 2 * 86400000;
-  try {
-    for (let i = 0; i < 1500; i++) spool({ kind: 'prompt', text: `m${i}` }, { file: f.file, now: old + i });
-    const sent = [];
-    let up = false, clock = 0;
-    const send = async (c) => { if (!up) return null; sent.push(c.text); return { ok: true, routed: true }; };
-    await sendSpool({ ...f, send, sleep: async (ms) => { clock += ms; if (clock > 1000) up = true; }, now: () => clock, lifetimeMs: 10 * 60000, lingerMs: 0 });
-    assert.equal(sent.length, 1500, 'every entry, however old, is delivered once the daemon is up');
-    assert.deepEqual(sent, Array.from({ length: 1500 }, (_, i) => `m${i}`), 'in order');
-    assert.equal(fs.existsSync(f.file) || fs.existsSync(f.inflight), false, 'only now is the spool empty');
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-});
-
-test('a daemon that never acks, or never routes, keeps every entry; only a routed ack releases one', async () => {
-  const dir = tempDir('bh-spool-');
-  const f = spoolFiles(dir);
-  try {
-    for (let i = 0; i < 5; i++) spool({ sessionId: 's', kind: 'prompt', text: `k${i}` }, { file: f.file, now: Date.now() + i });
-    const answers = [null, {}, { ok: false }, { error: { code: -32001, message: 'unauthorized' } }, { routed: true }, { ok: true, routed: false }];
-    let n = 0, clock = 0;
-    const tries = async () => answers[n++ % answers.length];
-    await sendSpool({ ...f, send: tries, sleep: async (ms) => { clock += ms; }, now: () => clock, lifetimeMs: 60_000, lingerMs: 0 });
-    assert.ok(n >= answers.length, `PLANTED CONTROL: every answer short of a routed ack was tried (${n} tries)`);
-    assert.deepEqual(readSpool(f.inflight).map((e) => e.call.text), ['k0', 'k1', 'k2', 'k3', 'k4'], 'nothing left the spool');
-    assert.equal(fs.existsSync(f.held), false, 'no answer short of a refusal holds an entry');
-    assert.deepEqual(['delivered', 'delivered', 'unrouted', 'refused', 'retry'].map((x, i) => x === outcomeOf([{ ok: true }, { ok: true, routed: false, nested: true }, { ok: true, routed: false }, { error: { code: -32602 } }, null][i])), [true, true, true, true, true]);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-});
-
-test('a call waiting for its channel survives past 30 s and is delivered once the session is routable', async () => {
-  const dir = tempDir('bh-spool-');
-  const f = spoolFiles(dir);
-  const live = await liveAdapter(dir, { register: false });
-  f.runtimeFile = path.join(dir, 'runtime.json');
-  try {
-    // Its claude process is named (CLAUDE_PID) but no channel is registered under it yet.
-    spool({ sessionId: 'cleared', claudePid: 4242, kind: 'prompt', text: 'typed early' }, { file: f.file, now: Date.now() });
-    let clock = 0, registered = false, seenAt31 = null;
-    const sleep = async (ms) => {
-      clock += ms;
-      if (clock > 31_000 && !registered) {
-        seenAt31 = [...live.prompts];
-        registered = true;
-        await live.registerBoot();   // the channel of process 4242 comes up after 31 s
-      }
-    };
-    await sendSpool({ ...f, sleep, now: () => clock, lifetimeMs: 120_000, lingerMs: 0, alive: () => true, send: (c) => callHub('mirror', c, { runtimeFile: f.runtimeFile }) });
-    assert.deepEqual(seenAt31, [], 'PLANTED CONTROL: nothing routed in the first 31 s');
-    assert.deepEqual(live.prompts, [['boot', 'typed early']], 'delivered once its channel registered, after the old 30 s drop');
-    assert.equal(fs.existsSync(f.inflight) || fs.existsSync(f.file), false);
-  } finally { await live.close(); fs.rmSync(dir, { recursive: true, force: true }); }
-});
-
-test('one session waiting for its channel never blocks another; a session whose process exited unrouted is held', async () => {
-  const dir = tempDir('bh-spool-');
-  const f = spoolFiles(dir);
-  try {
-    spool({ sessionId: 'waiting', claudePid: 10, kind: 'prompt', text: 'w1' }, { file: f.file, now: 1 });
-    spool({ sessionId: 'live', claudePid: 20, kind: 'prompt', text: 'l1' }, { file: f.file, now: 2 });
-    spool({ sessionId: 'waiting', claudePid: 10, kind: 'final', text: 'w2' }, { file: f.file, now: 3 });
-    spool({ sessionId: 'gone', claudePid: 30, kind: 'final', text: 'g1' }, { file: f.file, now: 4 });
-    spool({ sessionId: 'live', claudePid: 20, kind: 'final', text: 'l2' }, { file: f.file, now: 5 });
-    const sent = [];
-    const send = async (c) => { sent.push(c.text); return c.sessionId === 'live' ? { ok: true, routed: true } : { ok: true, routed: false }; };
-    let clock = 0;
-    await sendSpool({ ...f, send, sleep: async (ms) => { clock += ms; }, now: () => clock, lifetimeMs: 3000, lingerMs: 0, alive: (pid) => pid !== 30 });
-    assert.deepEqual(sent.slice(0, 4), ['w1', 'l1', 'g1', 'l2'], 'a waiting session\'s later call is not tried behind its first; the others flow');
-    assert.deepEqual(readSpool(f.inflight).map((e) => e.call.text), ['w1', 'w2'], 'the waiting session keeps its calls, in order');
-    assert.match(fs.readFileSync(f.held, 'utf8'), /"g1"/, 'an exited process\'s unroutable call is held, not dropped');
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-});
-
-test('an entry the daemon refuses, or a torn line, is held and surfaced, never dropped; the rest flows on', async () => {
-  const dir = tempDir('bh-spool-');
-  const f = spoolFiles(dir);
-  try {
-    spool({ kind: 'prompt', text: 'a' }, { file: f.file, now: 1 });
-    spool({ kind: 'bogus', text: 'refused' }, { file: f.file, now: 2 });
-    fs.appendFileSync(f.file, '{"at":3,"call":{"kind":"fin\n');
-    spool({ kind: 'prompt', text: 'b' }, { file: f.file, now: 4 });
-    const sent = [];
-    const send = async (c) => (c.kind === 'bogus' ? { error: { code: -32602, message: 'bad kind' } } : (sent.push(c.text), { ok: true }));
-    let clock = 0;
-    await sendSpool({ ...f, send, sleep: async (ms) => { clock += ms; }, now: () => clock, lifetimeMs: 60_000, lingerMs: 0 });
-    assert.deepEqual(sent, ['a', 'b']);
-    const held = fs.readFileSync(f.held, 'utf8');
-    assert.match(held, /"refused"/, 'the refused entry is kept');
-    assert.match(held, /"kind":"fin/, 'the torn line is kept, raw');
-    const { checkBridgeSpool } = await import('../setup/doctor.js');
-    const findings = checkBridgeSpool({ dir });
-    assert.ok(findings.some((x) => x.level === 'FAIL' && x.id === 'bridge-spool-held' && /2 /.test(x.title)), 'doctor counts the held entries');
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-});
-
-test('the sender delivers the spool oldest first, marked as replays; a refusal keeps the rest for a later try', async () => {
-  const dir = tempDir('bh-spool-');
-  const f = spoolFiles(dir);
-  const T = Date.now();
-  try {
-    spool({ kind: 'prompt', text: 'one' }, { file: f.file, now: T });
-    spool({ kind: 'final', texts: ['two'] }, { file: f.file, now: T + 1 });
-    fs.appendFileSync(f.file, '{"at":3,"call":{"kind":"fin\n');   // a half-written line is skipped, never fatal
-    spool({ kind: 'final', texts: ['three'] }, { file: f.file, now: T + 2 });
-    const sent = [];
-    let up = false;
-    const send = async (c) => { if (!up) return null; sent.push(c); return { ok: true }; };
-    let clock = 0;
-    const sleep = async (ms) => { clock += ms; if (clock > 2000) up = true; };
-    await sendSpool({ ...f, send, sleep, now: () => clock, lifetimeMs: 60_000, lingerMs: 0 });
-    assert.deepEqual(sent, [{ kind: 'prompt', text: 'one', replay: true }, { kind: 'final', texts: ['two'], replay: true }, { kind: 'final', texts: ['three'], replay: true }],
-      'PLANTED CONTROL: nothing reached a daemon that was down; all three once it came up, in order');
-    assert.equal(fs.existsSync(f.file) || fs.existsSync(f.inflight), false, 'the spool is drained');
-    assert.equal(fs.existsSync(f.lease), false, 'the lease is released');
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-});
-
-test('a sender that runs out of lifetime keeps every undelivered call for the next one', async () => {
-  const dir = tempDir('bh-spool-');
-  const f = spoolFiles(dir);
-  try {
-    spool({ kind: 'prompt', text: 'kept' }, { file: f.file, now: Date.now() });
-    let clock = 0;
-    await sendSpool({ ...f, send: async () => null, sleep: async (ms) => { clock += ms; }, now: () => clock, lifetimeMs: 5000, lingerMs: 0 });
-    assert.deepEqual(readSpool(f.inflight).map((e) => e.call.text), ['kept']);
-    assert.equal(fs.existsSync(f.lease), false);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-});
-
-test('one sender at a time: a fresh lease starts none, a stale one is taken over', () => {
-  const dir = tempDir('bh-lease-');
-  const f = spoolFiles(dir);
-  try {
-    const started = [];
-    const start = () => started.push(1);
-    assert.equal(startSender({ lease: f.lease, start }), true, 'PLANTED CONTROL: no sender runs, so one starts');
-    fs.writeFileSync(f.lease, String(process.pid));
-    assert.equal(startSender({ lease: f.lease, start }), false, 'a sender holds a fresh lease');
-    const old = new Date(Date.now() - LEASE_STALE_MS - 1000);
-    fs.utimesSync(f.lease, old, old);
-    assert.equal(startSender({ lease: f.lease, start }), true, 'a lease nobody renews belongs to a dead sender');
-    assert.equal(started.length, 2);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+test('one sender at a time: none is started while one lives', () => {
+  const started = [];
+  const start = () => started.push(1);
+  assert.equal(startSender({ live: false, start }), true);
+  assert.equal(startSender({ live: true, start }), false);
+  assert.equal(started.length, 1);
 });
 
 /** A planted daemon on 127.0.0.1: `mode` ok | hung. Resolves {port, got, close}. */
@@ -419,10 +270,7 @@ test('an unreachable bridge: the hook spools the prompt and returns at once; the
     const r = await runHook(home, prompt);
     assert.equal(r.code, 0);
     assert.ok(r.ms < CALL_MS + 2500, `the hook took ${r.ms} ms`);
-    // The detached sender may already hold it: claimSpool renames spool.jsonl to spool.jsonl.<pid> for its
-    // grace period before merging it into spool.inflight.jsonl, so a claim file is spooled too.
-    const spooled = () => fs.readdirSync(bridge).some((n) => n === 'spool.inflight.jsonl' || /^spool\.jsonl(\.\d+)?$/.test(n));
-    assert.ok(spooled(), 'the prompt is spooled, never dropped');
+    assert.equal(waitingSessions({ root: bridge })[0]?.sessionId, 's', 'the prompt is spooled, never dropped');
     const daemon = await plantedDaemon('ok', port);   // the bridge comes back on its port
     try {
       assert.ok(await until(() => daemon.got.some((p) => p.text === 'mirror me')), 'the detached sender delivered the spooled prompt');
@@ -442,7 +290,7 @@ test('a hung bridge costs a hook one bounded call, and the call is spooled; a li
     fs.writeFileSync(path.join(bridge, 'runtime.json'), j({ port: live.port, token: 't'.repeat(48) }));
     const direct = await runHook(home, stop);
     assert.ok(live.got.some((p) => p.kind === 'final' && p.texts.includes('the answer')), 'PLANTED CONTROL: a live bridge gets the final directly');
-    assert.equal(fs.existsSync(path.join(bridge, 'spool.jsonl')), false);
+    assert.equal(spoolPending({ root: bridge }), false);
     assert.equal(direct.code, 0);
   } finally { await live.close(); }
   const hung = await plantedDaemon('hung');
@@ -450,7 +298,7 @@ test('a hung bridge costs a hook one bounded call, and the call is spooled; a li
     fs.writeFileSync(path.join(bridge, 'runtime.json'), j({ port: hung.port, token: 't'.repeat(48) }));
     const r = await runHook(home, stop);
     assert.ok(r.ms < CALL_MS + 2500, `a hung bridge held the Stop hook ${r.ms} ms`);
-    assert.ok(readSpool(path.join(bridge, 'spool.jsonl')).concat(readSpool(path.join(bridge, 'spool.inflight.jsonl'))).some((e) => e.call.kind === 'final'),
+    assert.ok(sessionPending('s', { root: bridge }),
       'the final the bridge did not take is spooled');
   } finally {
     await hung.close();
@@ -470,14 +318,14 @@ test('a pending spool is drained by a PreToolUse or PostToolUse hook, with no St
     const daemon = await plantedDaemon('ok');
     try {
       fs.writeFileSync(path.join(bridge, 'runtime.json'), j({ port: daemon.port, token: 't'.repeat(48) }));
-      spool({ sessionId: 's', kind: 'final', texts: [`left by a Stop (${label})`] }, { file: path.join(bridge, 'spool.jsonl'), now: Date.now() - 86400000 });
+      spool({ sessionId: 's', kind: 'final', texts: [`left by a Stop (${label})`] }, { root: bridge, now: Date.now() - 86400000 });
       const r = await runHook(home, payload, args);
       assert.equal(r.code, 0);
       assert.ok(r.ms < CALL_MS + 2500, `${label} took ${r.ms} ms`);
       assert.ok(await until(() => daemon.got.some((p) => p.texts?.[0] === `left by a Stop (${label})` && p.replay === true), 20_000),
         `${label} started the sender, which delivered the spooled final`);
       assert.ok(await until(() => !fs.existsSync(path.join(bridge, 'spool.lease')), 15_000));
-      assert.equal(fs.existsSync(path.join(bridge, 'spool.jsonl')) || fs.existsSync(path.join(bridge, 'spool.inflight.jsonl')), false, 'drained');
+      assert.equal(spoolPending({ root: bridge }), false, 'drained');
     } finally {
       await daemon.close();
       fs.rmSync(home, { recursive: true, force: true });
@@ -526,4 +374,26 @@ test('mirrorFor: a TaskStop ends the task its call started, found by its task id
   assert.equal(stop('bnone').task, undefined);
   assert.equal(stop('bmon1', 'PreToolUse').task, undefined, 'not yet stopped');
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('mirrorFor reads a large transcript a chunk at a time, and finds the turn and its background tasks across chunks', () => {
+  const file = path.join(tempDir('bh-large-'), 't.jsonl');
+  const at = (ms) => new Date(Date.now() - ms).toISOString();
+  const filler = j({ type: 'user', timestamp: at(9000), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: 'y'.repeat(200_000) }] } });
+  fs.writeFileSync(file, [
+    user('go'),
+    j({ type: 'assistant', timestamp: at(9000), message: { content: [{ type: 'text', text: 'first' }, { type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { description: 'serve' } }] } }),
+    ...Array(20).fill(filler),
+    j({ type: 'user', timestamp: at(8000), message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'Command running in background with ID: b1. Output' }] } }),
+    ...Array(20).fill(filler),
+    asst([{ type: 'text', text: 'last' }]),
+  ].join('\n') + '\n');
+  const real = fs.readSync;
+  let largest = 0;
+  fs.readSync = (...a) => { const n = real(...a); largest = Math.max(largest, n); return n; };
+  let m;
+  try { m = mirrorFor({ hook_event_name: 'Stop', session_id: 's', transcript_path: file, last_assistant_message: 'last' }); } finally { fs.readSync = real; }
+  assert.deepEqual(m.texts, ['first', 'last']);
+  assert.deepEqual(m.background.map((t) => [t.id, t.kind, t.label]), [['toolu_1', 'shell', 'serve']]);
+  assert.ok(largest > 0 && largest <= 1024 * 1024 && fs.statSync(file).size > 7_000_000, `the largest read was ${largest}`);
 });

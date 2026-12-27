@@ -129,7 +129,12 @@ they are.
   `systemError`, or already quiet when first seen) is released — unsubscribed, down — and
   watched with `thread/read`; it comes back up, with what ran meanwhile, once it is active or
   updated again.
-  `thread/resume` also yields the backlog: turns that started after the bridge connected.
+  The resume asks for no turns (`excludeTurns`); the backlog, turns that started after the
+  bridge connected or the thread was released, is read newest first, one turn per
+  `thread/turns/list` request, and a turn too large to arrive in time comes as its summary.
+  A resume that carried a long thread's whole history (50 MB) outlasted its 30 s timeout, so
+  the thread never came up and the history was sent and parsed again every minute
+  (2026-12-26). Events that arrive meanwhile are held and follow the `up`.
 - Output: prompts, completed commentary immediately as separate messages, status-card
   edits reflecting the native thread state, then the final agent
   message. Already-forwarded commentary is excluded from that final aggregate. A completed
@@ -277,38 +282,61 @@ token in `runtime.json`):
   reaches the Topic. Recognition lives in `isEnvelope` (`claude-adapter.mjs`).
 - What a Notification waits for ("Claude needs your permission to use Bash") is posted with
   a nudge, unless a channel permission request already posted it with buttons.
-- A prompt, final, notice or task fact the daemon did not take is spooled; see
+- A prompt, final or notice the daemon did not take is spooled; activity is not; see
   [The spool](#the-spool). Answers are mirrored like prompts: anything typed into the
   session reaches its Topic.
 - No `/interrupt` (use Esc locally).
 
 #### The spool
 
-The mirror loses nothing (a standing user ruling), and every hook finishes under 5 s, so a
-call the daemon did not take (down, restarting, hung past the hook's one 1 s call) is kept
-on disk and delivered later, never waited for and never dropped:
+Every hook finishes under 5 s, so a call the daemon did not take (down, restarting, hung past
+the hook's one 1 s call) is kept on disk and delivered later, never waited for. What is kept is
+settled by two user rulings:
 
-- The hook appends it to `~/.claude/bridge/spool.jsonl`, marks its session pending
-  (`spool.sessions/`) and returns. While its session has spooled calls, a hook appends
-  instead of calling, so the daemon sees each session's calls in order; other sessions call
-  directly.
-- Every run of `bridge-hook.js` (any event, the question step too) that finds the spool
-  pending and no live sender starts the one detached sender (`--send-spool`, one at a time
-  by `spool.lease`). Delivery never waits for a Stop.
-- The sender moves the spool into `spool.inflight.jsonl` (picking up a claim a dead sender
-  left) and delivers it oldest first PER SESSION: a session no channel can take yet keeps
-  its calls, in order, while every other session's flow on. It retries with backoff up to
-  5 s while no pass delivers, for up to 10 minutes; then the next hook's sender carries on.
-- **Delivery is the only way an entry leaves.** There is no age or count eviction and no
-  timed drop: an entry leaves only once the daemon routed and acked it (`ok: true`, not
-  `routed: false`), or answered it `nested` (a nested session, deliberately not mirrored).
-  Delivered entries are compacted away every 200 and at each pass's end; a crash in between
-  re-sends them (the adapter drops a final it already sent), never skips an undelivered one.
+- **Prompts and answers are always delivered, never dropped** (standing ruling). With them
+  goes a notice that asks for the human: an approval or an input a session waits for.
+- **Stale activity is dropped and need not be delivered** (user ruling 2026-12-26, successor of
+  D226). A bare state change is never kept: the next hook supersedes it. Of a task only the
+  present state is kept, because the board needs it: the start of one still open, the end of
+  one the board still shows as running. A start and an end that both wait cancel out, and a
+  prompt or a final settles the rest (a final lists the open background tasks itself); only a
+  running monitor, which is in no such list, stays until its own deadline.
+
+How (`scripts/hooks/bridge-spool.mjs`; all under `~/.claude/bridge/`):
+
+- One directory per session, `spool/<session>/`: `log.jsonl`, append only, with what must
+  arrive; `tasks/`, one small file per open task; and an empty file whose NAME is the sender's
+  position, `sent.<offset>.<claude pid>.<waits>`. While its session has calls waiting, a hook
+  appends instead of calling, so the daemon sees each session's calls in order; other
+  sessions call directly.
+- Nothing is read or written whole. A hook appends one line; the sender reads the line at the
+  offset and renames the position. A session that waits costs its first line per pass, however
+  long its log is. (One shared file, read and rewritten at every new line, held the sender at
+  600 MB, 2026-12-26.)
+- Every run of `bridge-hook.js` (any event) that finds the spool pending and no live sender
+  starts the one detached sender (`--send-spool`, one at a time by `spool.lease`). Delivery
+  never waits for a Stop.
+- The sender delivers PER SESSION, oldest first: a session no channel can take yet keeps its
+  calls, in order, while every other session's flow on. It retries with backoff up to 5 s
+  while no pass delivers, for up to 10 minutes; then the next hook's sender carries on.
+- **Delivery is the only way out of the log.** There is no age or count eviction: the position
+  moves past an entry only once the daemon routed and acked it (`ok: true`, not `routed:
+  false`), or answered it `nested` (a nested session, deliberately not mirrored). A sender that
+  dies re-sends at most the entry it was sending (the adapter drops a final it already sent),
+  never skips one. A wholly delivered directory is removed once its claude process is gone.
 - An entry the daemon refuses for good (invalid params, unknown method), one whose claude
   process has exited before any channel took it, and a torn line go to `spool.held.jsonl`:
-  kept, never dropped. `npm run doctor` FAILs with their count (`bridge-spool-held`) and
-  WARNs on a backlog older than 15 minutes (`bridge-spool-pending`). Move a held line back
-  into `spool.jsonl` to retry it.
+  kept, never dropped.
+- Silence is reported by `npm run doctor`. FAIL, so SessionStart says it too: held calls
+  (`bridge-spool-held`), and a live session whose calls no channel has taken for 15 minutes
+  (`bridge-session-silent`, naming the session; reconnect its session-bridge server with
+  `/mcp`). WARN: calls the daemon has not taken for 15 minutes (`bridge-spool-pending`), and a
+  kept file of calls nobody queued (`bridge-spool-backlog`).
+- A kept file (the held file, a backlog set aside, the `spool.jsonl` / `spool.inflight.jsonl` of
+  the layout before 2026-12-27) is queued with
+  `node ~/.claude/scripts/hooks/bridge-hook.js --queue-backlog <file>`: its prompts, answers and
+  notices go behind what already waits for their session, its activity stays behind, and the
+  file is renamed `<file>.queued`. `--dry-run` only counts.
 - A replay never hands out queued Telegram messages; only the session's live Stop hook
   delivers those. While that session has spooled calls, its Stop spools its final, so those
   messages reach it at its first Stop after its calls drained.

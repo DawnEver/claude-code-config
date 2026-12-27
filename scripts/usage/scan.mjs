@@ -3,15 +3,19 @@
 // and nothing else, and this file's cursor is only a note of how far each file was sent.
 //
 // A transcript only grows, and only its last turn can still change, so the cursor keeps per
-// file its size, mtime and how many rows were sent: a changed file is parsed again and its rows
-// from the last one sent onwards go out again (the store upserts by key). A file the host has
-// cleaned up is dropped from the cursor; its rows stay in the store, which is the long memory.
+// file its size, mtime and how many rows were sent: of a changed file, the rows from the last one
+// sent onwards go out again (the store upserts by key). A file the host has cleaned up is dropped
+// from the cursor; its rows stay in the store, which is the long memory.
+//
+// MEMORY IS BOUNDED: a file is read in chunks, and the parser of a file that is still growing is
+// kept, with its position, so a round reads what was appended and not the file. (Reading each
+// changed transcript whole, every 5 minutes, held the bridge daemon at 1 GB, 2026-12-26.)
 
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { claudeTranscript, codexTranscript, agyTranscript } from './transcripts.mjs';
+import { claudeParser, codexParser, agyParser } from './transcripts.mjs';
 import { gitContext, repoNameFromUrl } from '../bridge/context.mjs';
 import { aliasOf, baseDir } from '../shared/seats.mjs';
 import { readRecords } from './quota/cli.mjs';
@@ -19,6 +23,7 @@ import { defaultStore } from './quota/store.mjs';
 import { QUOTA_STALE_MS } from '../dashboard/public/shared/vocab.mjs';
 import { readAgyCwds } from '../bridge/agy-adapter.mjs';
 import { codexHomes as recordedCodexHomes, codexHomeKey, codexHomeLabel, codexHomesFile } from '../shared/codex-home.mjs';
+import { jsonlBatches } from '../shared/jsonl-reader.mjs';
 import { localModelTest } from '../shared/local-only.mjs';
 import { providerResolver } from '../shared/turn-provider.mjs';
 
@@ -38,16 +43,18 @@ function readAgyMetaMap(agyDir) {
   } catch { return {}; }
 }
 
-/** Each agent's transcript parser: text + the file it came from -> {session, turns, costs}. */
-export const PARSERS = {
-  claude: (text, file) => claudeTranscript(text, { subagent: path.basename(path.dirname(file)) === 'subagents' }),
-  codex: (text) => codexTranscript(text),
-  // `<brain>/<conversation>/.system_generated/logs/transcript.jsonl`: the conversation id is the brain dir.
-  agy: (text, file, src) => {
-    const session = path.basename(path.resolve(file, '..', '..', '..'));
-    return agyTranscript(text, { session, subagent: Boolean(src?.isSubagent?.(session)) });
-  },
+/** A parser for one transcript file of each agent (transcripts.mjs): push(entry), result() -> {session, turns, costs}. */
+const PARSERS = {
+  claude: (file) => claudeParser({ subagent: path.basename(path.dirname(file)) === 'subagents' }),
+  codex: () => codexParser(),
+  agy: (file) => agyParser({ session: agySession(file) }),
 };
+
+/** `<brain>/<conversation>/.system_generated/logs/transcript.jsonl`: the conversation id is the brain dir. */
+const agySession = (file) => path.basename(path.resolve(file, '..', '..', '..'));
+
+/** A file unchanged this long gives up its kept parser: it is read from its start if it ever grows again. */
+const GROWING_MS = 3600000;
 
 async function* walk(dir, depth, only = null) {
   let entries;
@@ -123,6 +130,21 @@ export class UsageScanner {
     this.cursor.files ??= {};
     this.cursor.projects ??= {};
     this.cursor.agySubagents ??= {};
+    this.growing = new Map();   // file -> {parser, pos, mtimeMs} of the transcripts still being written
+  }
+
+  /** What `file` holds so far; reads only what this scanner has not read of it. */
+  async read(file, src, st, now = Date.now()) {
+    let g = this.growing.get(file);
+    if (!g || st.size < g.pos.offset) g = { parser: PARSERS[src.agent](file), pos: { offset: 0 } };
+    this.growing.delete(file);   // put back once read: a failed read leaves none half-fed
+    for (const entries of jsonlBatches(file, g.pos)) {
+      for (const e of entries) g.parser.push(e);
+      await yieldNow();   // a large file must not hold the daemon's event loop
+    }
+    g.mtimeMs = st.mtimeMs;
+    if (now - st.mtimeMs < GROWING_MS) this.growing.set(file, g);
+    return g.parser.result({ subagent: src.agent === 'agy' && Boolean(src.isSubagent?.(agySession(file))) });
   }
 
   projectOf(cwd, repositoryUrl) {
@@ -164,10 +186,8 @@ export class UsageScanner {
         try { st = await fs.promises.stat(file); } catch { continue; }
         const was = this.cursor.files[file];
         if (was && was.size === st.size && was.mtimeMs === st.mtimeMs) continue;
-        let text;
-        try { text = await fs.promises.readFile(file, 'utf8'); } catch { continue; }
-        const t = PARSERS[src.agent](text, file, src);
-        await yieldNow();   // a large file must not hold the daemon's event loop
+        let t;
+        try { t = await this.read(file, src, st); } catch { continue; }
         // A price goes with its session's last turn end: the report's range test (usage-store.mjs report).
         const lastAt = t.turns.reduce((m, r) => Math.max(m, r.ended_at), 0) || null;
         const mark = { size: st.size, mtimeMs: st.mtimeMs, sent: t.turns.length, costs: JSON.stringify([t.costs, lastAt]) };
@@ -197,6 +217,7 @@ export class UsageScanner {
         if (turns.length >= limit) full = true;
       }
     }
+    for (const [file, g] of this.growing) if (Date.now() - g.mtimeMs >= GROWING_MS) this.growing.delete(file);
     for (const d of deferredAgyProject) {
       const resolvedCwd = this.cursor.agySubagents[d.session] ?? (d.parent ? this.cursor.agySubagents[d.parent] : null) ?? null;
       if (resolvedCwd) d.row.project = this.projectOf(resolvedCwd, null);

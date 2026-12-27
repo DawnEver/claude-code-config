@@ -216,7 +216,7 @@ export class CodexAdapter extends EventEmitter {
     this.now = now;
     this.resumeRetryMs = resumeRetryMs;
     this.connectedAt = Infinity;
-    this.pending = new Set();
+    this.pending = new Map();    // threadId -> the notifications held while it is being subscribed
     this.skipped = new Set();    // ephemeral or non-main threads: never subscribed
     this.connect = connect;
     this.probe = probe;
@@ -295,7 +295,7 @@ export class CodexAdapter extends EventEmitter {
   async refresh() {
     try { await this.#refreshShared(); }
     finally {
-      for (const id of [...this.threads.keys(), ...this.pending, ...this.skipped, ...this.released.keys()]) this.loadedIds.add(id);
+      for (const id of [...this.threads.keys(), ...this.pending.keys(), ...this.skipped, ...this.released.keys()]) this.loadedIds.add(id);
       await this.localObserver?.refresh(this.loadedIds);
     }
   }
@@ -375,7 +375,7 @@ export class CodexAdapter extends EventEmitter {
     // thread/started and the poll can race for the same thread; resume it once.
     if (!this.rpc || this.threads.has(threadId) || this.pending.has(threadId) || this.skipped.has(threadId)) return;
     const connection = this.connection;
-    this.pending.add(threadId);
+    this.pending.set(threadId, []);
     try {
       await this.#resume(threadId);
     } catch (e) {
@@ -392,13 +392,39 @@ export class CodexAdapter extends EventEmitter {
         if (connection === this.connection && this.rpc) this.#subscribe(threadId).catch((err) => this.emit('warn', `resume ${threadId}: ${err.message}`));
       }, this.resumeRetryMs);
       t.unref?.();
-    } finally { if (connection === this.connection) this.pending.delete(threadId); }
+    } finally {
+      if (connection === this.connection) {
+        const held = this.pending.get(threadId) ?? [];
+        this.pending.delete(threadId);
+        for (const [method, p] of held) this.#onNotification(method, p);
+      }
+    }
+  }
+
+  /**
+   * The newest turn if it runs, and every turn started since `sinceMs`, oldest first, one per
+   * request: a resume that carries the whole history of a long thread is tens of MB, took longer
+   * than the request's timeout, and was asked for again at every poll (2026-12-26). A turn too
+   * large to arrive in time comes as its summary (its prompt and its last message).
+   */
+  async #turnsSince(rpc, threadId, sinceMs) {
+    const turns = [];
+    let cursor = null;
+    do {
+      const page = (itemsView) => rpc.request('thread/turns/list', { threadId, limit: 1, sortDirection: 'desc', itemsView, ...(cursor ? { cursor } : {}) });
+      const head = (await page('notLoaded')).data?.[0];
+      if (!head || !(head.status === 'inProgress' || (head.startedAt ?? 0) * 1000 >= sinceMs)) break;
+      const r = await page('full').catch(() => page('summary'));
+      turns.unshift(...(r.data ?? []));
+      cursor = r.nextCursor ?? null;
+    } while (cursor);
+    return turns;
   }
 
   async #resume(threadId) {
     const rpc = this.rpc;
     if (!rpc) return;
-    const r = await rpc.request('thread/resume', { threadId });
+    const r = await rpc.request('thread/resume', { threadId, excludeTurns: true });
     if (this.rpc !== rpc) return;
     const released = this.released.get(threadId);
     this.released.delete(threadId);
@@ -412,7 +438,15 @@ export class CodexAdapter extends EventEmitter {
       rpc.request('thread/unsubscribe', { threadId }).catch(() => {});
       return;
     }
-    const running = (th.turns ?? []).findLast?.((t) => t.status === 'inProgress');
+    // Back from release: what ran since it went quiet replays (updatedAt is seconds).
+    const since = released === undefined ? this.connectedAt : released * 1000;
+    let turns;
+    try { turns = await this.#turnsSince(rpc, threadId, since); } catch (e) {
+      if (released !== undefined && this.rpc === rpc) this.released.set(threadId, released);   // the next poll still knows since when
+      throw e;
+    }
+    if (this.rpc !== rpc) return;
+    const running = turns.findLast((t) => t.status === 'inProgress');
     const info = {
       cwd: th.cwd ?? r.cwd,
       branch: th.gitInfo?.branch ?? null,
@@ -428,11 +462,9 @@ export class CodexAdapter extends EventEmitter {
     };
     this.threads.set(threadId, info);
     this.#syncWake(threadId);
-    // Back from release: what ran since it went quiet replays (updatedAt is seconds).
-    const since = released === undefined ? this.connectedAt : released * 1000;
     // modelProvider: the [model_providers.<name>] the thread runs on; 'openai' is the subscription.
     const provider = isProvider(th.modelProvider) && th.modelProvider !== 'openai' ? th.modelProvider : null;
-    this.emit('up', { id: threadId, cwd: info.cwd, branch: info.branch, provider, name: th.name ?? null, backlog: backlogSince(th.turns, since) });
+    this.emit('up', { id: threadId, cwd: info.cwd, branch: info.branch, provider, name: th.name ?? null, backlog: backlogSince(turns, since) });
     this.emit('status', { id: threadId }); // Refresh an existing observation-only card on RPC takeover.
   }
 
@@ -460,6 +492,8 @@ export class CodexAdapter extends EventEmitter {
   }
 
   #onNotification(method, p = {}) {
+    // Between a thread's resume and its turns: its events wait, and follow its `up` in order.
+    if (/^(?:item|turn)\/|^thread\/status\//.test(method) && this.pending.has(p.threadId)) { this.pending.get(p.threadId).push([method, p]); return; }
     const th = this.threads.get(p.threadId);
     switch (method) {
       case 'account/rateLimits/updated':

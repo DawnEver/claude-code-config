@@ -35,31 +35,40 @@ export function encodeFrame(payload, { opcode = OP.text, mask = true } = {}) {
 
 /** Incremental frame decoder: push bytes, get back complete frames. */
 export class FrameDecoder {
-  constructor() { this.buf = Buffer.alloc(0); }
+  constructor() { this.#keep(Buffer.alloc(0), 2); }
+
+  /** Hold `rest` until `need` bytes are here: joining a large frame at each chunk copied it once per chunk. */
+  #keep(rest, need) { this.parts = [rest]; this.size = rest.length; this.need = need; }
 
   push(chunk) {
-    this.buf = Buffer.concat([this.buf, chunk]);
+    this.parts.push(chunk);
+    this.size += chunk.length;
+    if (this.size < this.need) return [];
+    let b = Buffer.concat(this.parts);
+    let need = 2;
     const frames = [];
     for (;;) {
-      const b = this.buf;
-      if (b.length < 2) break;
+      need = 2;
+      if (b.length < need) break;
       const fin = (b[0] & 0x80) !== 0;
       const opcode = b[0] & 0x0f;
       const masked = (b[1] & 0x80) !== 0;
       let len = b[1] & 0x7f;
       let off = 2;
-      if (len === 126) { if (b.length < 4) break; len = b.readUInt16BE(2); off = 4; }
-      else if (len === 127) { if (b.length < 10) break; len = Number(b.readBigUInt64BE(2)); off = 10; }
+      if (len === 126) { need = 4; if (b.length < need) break; len = b.readUInt16BE(2); off = 4; }
+      else if (len === 127) { need = 10; if (b.length < need) break; len = Number(b.readBigUInt64BE(2)); off = 10; }
       const keyLen = masked ? 4 : 0;
-      if (b.length < off + keyLen + len) break;
+      need = off + keyLen + len;
+      if (b.length < need) break;
       let payload = b.subarray(off + keyLen, off + keyLen + len);
       if (masked) {
         const key = b.subarray(off, off + 4);
         payload = Buffer.from(payload.map((x, i) => x ^ key[i & 3]));
-      } else payload = Buffer.from(payload);
+      }
       frames.push({ fin, opcode, payload });
-      this.buf = b.subarray(off + keyLen + len);
+      b = b.subarray(need);
     }
+    this.#keep(Buffer.from(b), need);   // a copy: a view would hold the frames before it
     return frames;
   }
 }

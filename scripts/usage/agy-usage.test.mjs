@@ -5,7 +5,7 @@ import os from 'os';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { agyTranscript } from './transcripts.mjs';
-import { UsageScanner, PARSERS, sources } from './scan.mjs';
+import { UsageScanner, sources } from './scan.mjs';
 import { tempDir } from '../shared/temp-dir.mjs';
 
 const line = (e) => JSON.stringify(e);
