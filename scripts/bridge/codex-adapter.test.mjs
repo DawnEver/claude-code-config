@@ -25,10 +25,14 @@ function fakeAppServer({ loaded = ['t1'], threads = {}, beforeReply } = {}) {
       const fail = (resumeFails || readFails) && spec.error;
       if (resumeFails && spec.failTimes !== undefined) spec.failTimes--;
       if (fail) { setImmediate(() => onMsg(JSON.stringify({ id: m.id, error: { code: -32600, message: fail } }))); return; }
+      const all = threads[m.params?.threadId]?.turns ?? [];
+      const at = all.length - 1 - Number(m.params?.cursor ?? 0);   // newest first, one per page
       const result = {
         initialize: { userAgent: 'fake' },
         'thread/loaded/list': { data: loaded, nextCursor: null },
-        'thread/resume': { thread: threads[m.params?.threadId] ? { source: 'cli', ...threads[m.params?.threadId] } : { id: m.params?.threadId, source: 'cli', cwd: '/w', ephemeral: false, gitInfo: { branch: 'feat/x' }, turns: [] } },
+        'thread/resume': { thread: threads[m.params?.threadId] ? { source: 'cli', ...threads[m.params?.threadId], ...(m.params.excludeTurns ? { turns: [] } : {}) } : { id: m.params?.threadId, source: 'cli', cwd: '/w', ephemeral: false, gitInfo: { branch: 'feat/x' }, turns: [] } },
+        'thread/turns/list': { data: all[at] ? [{ ...all[at], itemsView: m.params?.itemsView, ...(m.params?.itemsView === 'notLoaded' ? { items: [] } : {}) }] : [],
+          nextCursor: at > 0 ? String(all.length - at) : null },
         'thread/read': { thread: { id: m.params?.threadId, ephemeral: spec?.ephemeral ?? false, status: spec?.status ?? { type: 'idle' }, updatedAt: spec?.updatedAt ?? 0 } },
         'thread/unsubscribe': { status: 'unsubscribed' },
         'turn/start': { turn: { id: 'turnA' } },
@@ -132,7 +136,7 @@ test('start() returns false when the daemon probe fails, without connecting', as
 
 test('handshake then subscribe every loaded thread via thread/resume', async () => {
   const { srv, ups } = await started();
-  assert.deepEqual(srv.calls.map((c) => c.method), ['initialize', 'initialized', 'account/read', 'account/rateLimits/read', 'thread/loaded/list', 'thread/resume']);
+  assert.deepEqual(srv.calls.map((c) => c.method), ['initialize', 'initialized', 'account/read', 'account/rateLimits/read', 'thread/loaded/list', 'thread/resume', 'thread/turns/list']);
   assert.deepEqual(ups, [{ id: 't1', cwd: '/w', branch: 'feat/x', provider: null, name: null, backlog: [] }]);
 });
 
@@ -272,6 +276,54 @@ test('deltas aggregate; final message is emitted on turn/completed; progress per
   assert.deepEqual(progress, []);
   assert.deepEqual(finals, [{ id: 't1', turnId: 'turnA', status: 'completed', text: 'Hello' }]);
   assert.equal(a.status('t1'), 'idle');
+});
+
+test('a long history is never asked for: a resume carries no turns, and only the turns since then are read', async () => {
+  const turn = (i, status = 'completed') => ({ id: `T${i}`, startedAt: i, status, items: [{ type: 'agentMessage', id: `m${i}`, text: `a${i}` }] });
+  const threads = { t1: { id: 't1', cwd: '/w', ephemeral: false, turns: Array.from({ length: 500 }, (_, i) => turn(i + 1)), status: { type: 'idle' }, updatedAt: 1000 } };
+  const { a, srv, clock } = await clocked({ threads });
+  const resume = srv.calls.find((c) => c.method === 'thread/resume');
+  assert.equal(resume.params.excludeTurns, true);
+  const read = () => srv.calls.filter((c) => c.method === 'thread/turns/list' && c.params.itemsView === 'full').length;
+  assert.equal(read(), 0, 'turns from before the bridge connected are not read');
+  clock.t += 10 * 60000;
+  await a.refresh();   // quiet: released
+  const s = clock.t / 1000;
+  threads.t1.turns.push(turn(s + 1), turn(s + 2), turn(s + 3, 'inProgress'));
+  threads.t1.updatedAt = s + 3;
+  clock.t += 5000;
+  const ups = [];
+  a.on('up', (u) => ups.push(u));
+  await a.refresh();
+  assert.deepEqual(ups[0].backlog.map((b) => b.text), [`a${s + 1}`, `a${s + 2}`], 'every turn since it went quiet, oldest first');
+  assert.equal(read(), 3);
+  assert.match(a.status('t1'), /in progress/);
+});
+
+test('a turn too large to arrive comes as its summary, once; events meanwhile follow the up in order', async () => {
+  let srv;
+  const asked = [];
+  const beforeReply = (m, onMsg) => {
+    if (m.method !== 'thread/turns/list') return false;
+    asked.push(m.params.itemsView);
+    if (m.params.itemsView === 'full') {
+      srv.push('turn/completed', { threadId: 't1', turn: { id: 'T1', status: 'completed', items: [] } });
+      setImmediate(() => onMsg(JSON.stringify({ id: m.id, error: { code: -32000, message: 'timed out' } })));
+      return true;
+    }
+    return false;
+  };
+  srv = fakeAppServer({ beforeReply, threads: { t1: { id: 't1', cwd: '/w', ephemeral: false, status: { type: 'active' }, turns: [
+    { id: 'T1', startedAt: 1, status: 'inProgress', items: [{ type: 'agentMessage', id: 'm', text: 'so far' }] }] } } });
+  const a = new CodexAdapter({ connect: () => srv.transport, probe: async () => ({ status: 'running' }) });
+  const ev = [];
+  a.on('up', (e) => ev.push(['up', e.id]));
+  a.on('final', (e) => ev.push(['final', e.text]));
+  await a.start();
+  await a.refresh();
+  await a.refresh();
+  assert.deepEqual(asked, ['notLoaded', 'full', 'summary'], 'subscribed once, not asked again at the next poll');
+  assert.deepEqual(ev, [['up', 't1'], ['final', 'so far']], 'the end that came during the bring-up is not lost');
 });
 
 test('backlogSince replays only turns started after the bridge connected', () => {

@@ -24,6 +24,29 @@ test('decoder buffers partial frames', () => {
   assert.equal(d.push(buf.subarray(3))[0].payload.toString(), 'hello');
 });
 
+test('a large frame in many chunks is joined once, not at every chunk', () => {
+  const frame = encodeFrame(Buffer.alloc(4_000_000, 'x'), { mask: false });
+  const real = Buffer.concat;
+  let copied = 0;
+  Buffer.concat = (list, ...a) => { const b = real(list, ...a); copied += b.length; return b; };
+  try {
+    const d = new FrameDecoder();
+    const out = [];
+    for (let i = 0; i < frame.length; i += 65536) out.push(...d.push(frame.subarray(i, i + 65536)));
+    assert.equal(out.length, 1);
+    assert.equal(out[0].payload.length, 4_000_000);
+    assert.ok(copied < 3 * frame.length, `${copied} bytes copied for a frame of ${frame.length}`);
+  } finally { Buffer.concat = real; }
+});
+
+test('frames cut at every byte decode the same', () => {
+  const bytes = Buffer.concat([encodeFrame('a'), encodeFrame('b'.repeat(300), { mask: false }), encodeFrame(''), encodeFrame('c'.repeat(70000))]);
+  const d = new FrameDecoder();
+  const out = [];
+  for (const x of bytes) out.push(...d.push(Buffer.from([x])));
+  assert.deepEqual(out.map((f) => f.payload.length), [1, 300, 0, 70000]);
+});
+
 /** A fake server end: answers the upgrade, then speaks unmasked frames. */
 function fakeServer() {
   const toClient = new PassThrough();

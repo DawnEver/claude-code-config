@@ -108,7 +108,8 @@ export function transcriptName(file, prev = NO_NAME) {
       const buf = Buffer.alloc(Math.min(NAME_CHUNK, size - at));
       const n = fs.readSync(fd, buf, 0, buf.length, at);
       const end = buf.lastIndexOf(10, n - 1);
-      if (end < 0) break;   // a line still being written (or longer than a chunk)
+      if (end < 0 && n === NAME_CHUNK) { at += n; continue; }   // inside a line longer than a chunk: no name record is
+      if (end < 0) break;   // a line still being written
       for (const l of buf.toString('utf8', 0, end).split('\n')) {
         if (!/"type":"(?:custom-title|agent-name|ai-title)"/.test(l)) continue;
         try {

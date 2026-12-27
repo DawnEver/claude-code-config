@@ -42,6 +42,7 @@ import { hooksDrift } from './settings-hooks.mjs';
 import { readMachineName, MACHINE_PATH, MACHINE_FIX_CMD } from '../shared/machine.mjs';
 import { readBridgeConfig, bridgeSourceRevision } from '../bridge/context.mjs';
 import { RUNTIME_FILE, BRIDGE_RUNTIME_DIR, SPOOL_NAMES } from '../bridge/runtime-paths.mjs';
+import { countWaiting, keptBacklogs, queueBacklog, waitingSessions } from '../hooks/bridge-spool.mjs';
 import { acquireOwnerLock, ownerLockLive } from '../shared/owner-lock.mjs';
 import {
   sourceDir, claudeDir, codexDir, agyDir, getSyncDir,
@@ -653,27 +654,43 @@ export function checkBridgeRevision({ runtimeFile = RUNTIME_FILE, repoRoot = RUN
   }
 }
 
-// The Telegram mirror loses nothing (standing user ruling): bridge-hook.js's spool releases an
-// entry only once the daemon routed and acked it, and HOLDS one the daemon refused, one whose
-// claude process exited before any channel took it, and a torn line. A held entry
-// never reached Telegram, so it is a FAIL, surfaced at SessionStart; a backlog the sender has not
-// delivered for a while is a WARN. Counts lines only: the delivery mechanism stays bridge-hook's.
+// No prompt or answer is lost on its way to Telegram (user rulings): the spool (hooks/bridge-spool.mjs)
+// releases one only once the daemon routed and acked it, and HOLDS one the daemon refused, one
+// whose claude process exited before any channel took it, and a torn line. What did not reach the
+// human is surfaced here, or its silence goes unnoticed: a held entry, and a live session whose
+// channel never registered, are FAILs (SessionStart reports those); a backlog the daemon has not
+// taken for a while, and a kept file of calls nobody queued, are WARNs.
 const SPOOL_STALL_MS = 15 * 60000;
+const QUEUE_DOOR = 'node ~/.claude/scripts/hooks/bridge-hook.js --queue-backlog';
 
-/** Held and long-pending mirror calls in the bridge spool of `dir`. */
+/** Held, long-waiting and set-aside mirror calls in the bridge spool of `dir`. */
 export function checkBridgeSpool({ dir = BRIDGE_RUNTIME_DIR, now = Date.now() } = {}) {
-  const lines = (name) => { try { return fs.readFileSync(path.join(dir, SPOOL_NAMES[name]), 'utf8').split('\n').filter((l) => l.trim()); } catch { return []; } };
   const out = [];
-  const held = lines('held');
-  if (held.length) {
-    out.push(finding('FAIL', 'bridge-spool-held', `${held.length} mirror call${held.length === 1 ? '' : 's'} the bridge could not deliver ${held.length === 1 ? 'is' : 'are'} kept in ${path.join(dir, SPOOL_NAMES.held)}; never reached Telegram`,
-      `the daemon refused them, or their session ended before any channel took them; read them there, and move a line back into ${SPOOL_NAMES.spool} for the sender to deliver it (docs/bridge.md § The spool)`));
+  const calls = (n) => `${n} mirror call${n === 1 ? '' : 's'}`;
+  const count = (file) => { try { return queueBacklog(file, { dryRun: true }); } catch { return { queued: 0, activity: 0, damaged: 0 }; } };
+  const heldFile = path.join(dir, SPOOL_NAMES.held);
+  const held = fs.statSync(heldFile, { throwIfNoEntry: false })?.size ? count(heldFile) : null;
+  if (held) {
+    const n = held.queued + held.activity + held.damaged;
+    out.push(finding('FAIL', 'bridge-spool-held', `${calls(n)} the bridge could not deliver ${n === 1 ? 'is' : 'are'} kept in ${heldFile}; never reached Telegram`,
+      `the daemon refused them, or their session ended before any channel took them; \`${QUEUE_DOOR} ${heldFile}\` queues their prompts and answers again (they arrive once their session is resumed), and sets the file aside (docs/bridge.md § The spool)`));
   }
-  const pending = [...lines('inflight'), ...lines('spool')];   // a delivered line leaves the in-flight file
-  const oldest = pending.map((l) => { try { return JSON.parse(l).at; } catch { return NaN; } }).find(Number.isFinite);
-  if (pending.length && now - oldest > SPOOL_STALL_MS) {
-    out.push(finding('WARN', 'bridge-spool-pending', `${pending.length} mirror call${pending.length === 1 ? '' : 's'} wait for the bridge, the oldest ${Math.round((now - oldest) / 60000)} min`,
-      'any hook starts the detached sender, which delivers them in order once the daemon answers; check that the bridge daemon is running (docs/bridge.md § The spool)'));
+  const waiting = waitingSessions({ root: dir }).filter((w) => now - w.since > SPOOL_STALL_MS);
+  for (const [unrouted, level, id, what, fix] of [
+    [true, 'FAIL', 'bridge-session-silent', 'live session(s) with no bridge channel: nothing they say reaches Telegram',
+      'reconnect the session-bridge server in each (`/mcp`), or resume it with `ccc --resume <id>`; what waits is then delivered in order (docs/bridge.md § The spool)'],
+    [false, 'WARN', 'bridge-spool-pending', 'session(s) wait for the bridge',
+      'any hook starts the detached sender, which delivers them in order once the daemon answers; check that the bridge daemon is running (docs/bridge.md § The spool)'],
+  ]) {
+    const of = waiting.filter((w) => (w.waits === 'unrouted') === unrouted);
+    if (!of.length) continue;
+    out.push(finding(level, id, `${of.length} ${what}; ` + of.map((w) =>
+      `${w.sessionId ?? 'unnamed'} (process ${w.pid ?? 'unknown'}): ${calls(countWaiting(w.dir))}, the oldest ${Math.round((now - w.since) / 60000)} min`).join('; '), fix));
+  }
+  for (const file of keptBacklogs({ root: dir })) {
+    const { queued } = count(file);
+    if (queued) out.push(finding('WARN', 'bridge-spool-backlog', `${file} holds ${calls(queued)} never sent to Telegram (activity not counted)`,
+      `\`${QUEUE_DOOR} ${file}\` queues them (--dry-run only counts); delete the file if they are not wanted (docs/bridge.md § The spool)`));
   }
   return out;
 }

@@ -12,11 +12,8 @@ export const RUNTIME_CHECKOUT_DIR = path.join(BRIDGE_RUNTIME_DIR, 'runtime');
 export const RUNTIME_FILE =path.join(BRIDGE_RUNTIME_DIR, 'runtime.json');
 
 /**
- * The mirror spool's files, by name inside a runtime dir (bridge-hook.js writes and delivers them,
- * doctor.js counts them): what hooks append, what the one sender is delivering,
- * what could not be delivered (held, never dropped), the sender's lease, and the markers of the
- * sessions that have calls waiting.
+ * The mirror spool's names inside a runtime dir (hooks/bridge-spool.mjs writes and delivers it,
+ * doctor.js counts it): the directory of what waits, one entry per session; what could not be
+ * delivered (held, never dropped); the sender's lease.
  */
-export const SPOOL_NAMES = Object.freeze({
-  spool: 'spool.jsonl', inflight: 'spool.inflight.jsonl', held: 'spool.held.jsonl', lease: 'spool.lease', sessions: 'spool.sessions',
-});
+export const SPOOL_NAMES = Object.freeze({ dir: 'spool', held: 'spool.held.jsonl', lease: 'spool.lease' });

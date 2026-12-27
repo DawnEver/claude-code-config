@@ -172,6 +172,55 @@ test('scanner: a limit cuts at a whole file and reports more', async () => {
   assert.equal(Object.keys(JSON.parse(fs.readFileSync(path.join(dir, 'c.json'), 'utf8')).files).length, 2, 'a cut-short walk forgot nothing');
 });
 
+/** The bytes `fn` reads through fs.readSync (the scanner's transcript reads). */
+async function bytesRead(fn) {
+  const real = fs.readSync;
+  let bytes = 0;
+  fs.readSync = (...a) => { const n = real(...a); bytes += n; return n; };
+  try { await fn(); } finally { fs.readSync = real; }
+  return bytes;
+}
+
+test('scanner: a transcript that grows is read on, never whole again; one gone quiet gives its parser up', async () => {
+  const dir = tempDir('usage-test-');
+  const root = path.join(dir, 'projects', 'p');
+  fs.mkdirSync(root, { recursive: true });
+  const file = path.join(root, 'S1.jsonl');
+  fs.writeFileSync(file, jsonl([prompt('p1', 0, { message: { role: 'user', content: 'x'.repeat(3_000_000) } }), call('m1', 10)]));
+  const make = () => new UsageScanner({ cursorFile: path.join(dir, 'c.json'), project: () => null,
+    sources: () => [{ agent: 'claude', root: path.join(dir, 'projects'), depth: 3, seat: null, account: () => null }] });
+  const s = make();
+  assert.ok(await bytesRead(async () => (await s.collect()).commit()) > 3_000_000, 'PLANTED CONTROL: the first round reads the file');
+  let from = fs.statSync(file).size;
+  for (let i = 2; i < 6; i++) {
+    fs.appendFileSync(file, jsonl([call(`m${i}`, i * 10)]));
+    let b;
+    const bytes = await bytesRead(async () => { b = await s.collect(); });
+    const size = fs.statSync(file).size;
+    assert.equal(bytes, size - from, 'a round reads the appended bytes only');
+    from = size;
+    assert.deepEqual(b.turns.map((t) => [t.turn, t.calls]), [['p1', i]], 'and still counts the turn from its start');
+    assert.deepEqual((await make().collect()).turns, b.turns, 'the same rows a reading from the start gives');
+    if (i !== 3) b.commit();   // a round the store did not take is sent again
+  }
+  fs.appendFileSync(file, jsonl([call('m9', 90)]));
+  const quiet = new Date(Date.now() - 2 * 3600000);
+  fs.utimesSync(file, quiet, quiet);
+  (await s.collect()).commit();
+  assert.equal(s.growing.size, 0, 'nothing is kept of a transcript nobody writes');
+});
+
+test('codex: the calls are the same whichever form comes first — records count once any is read', () => {
+  const at = (dt, e) => ({ timestamp: iso(dt), ...e });
+  const usage = { input_tokens: 10, cached_input_tokens: 4, output_tokens: 1 };
+  const count = at(2, { type: 'event_msg', payload: { type: 'token_count', info: { last_token_usage: usage, total_token_usage: { total_tokens: 11 } } } });
+  const record = at(3, { type: 'token_usage_record', payload: { turn_id: 'T', usage } });
+  const head = [at(0, { type: 'session_meta', payload: { id: 'C1' } }), at(1, { type: 'turn_context', payload: { turn_id: 'T', model: 'm' } })];
+  assert.equal(codexTranscript(jsonl([...head, count])).turns[0].calls, 1);
+  assert.equal(codexTranscript(jsonl([...head, count, record])).turns[0].calls, 1);
+  assert.equal(codexTranscript(jsonl([...head, record, count])).turns[0].calls, 1);
+});
+
 test('hourly resources: completed hours only, sums and maxima', () => {
   const h = new HourlyResources();
   const H = 3600000;
