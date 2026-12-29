@@ -32,6 +32,16 @@ test('defaults: near-identical warns on #4 and denies from #5', () => {
   assert.deepEqual(run(near), ['ok', 'ok', 'ok', 'warn', 'deny', 'deny']);
 });
 
+test('numbered files of one report are different files; looking at one again and again is not', () => {
+  const at = 'D:/lab/output/logs/26/12/29/report/case-winding-3d/figures/pin-';
+  for (const [tool, field] of [['view_image', 'path'], ['functions.view_image', 'path'], ['Read', 'file_path']]) {
+    const look = (n, more = {}) => ({ tool, input: { [field]: `${at}${n}.png`, ...more }, now: NOW });
+    assert.deepEqual(run([1, 2, 3, 4, 5, 6, 7].map((n) => look(n))), Array(7).fill('ok'), tool);
+    assert.deepEqual(run([1, 1, 1, 1].map((n) => look(n))), ['ok', 'ok', 'warn', 'deny'], tool);
+    assert.deepEqual(run([1, 2, 3, 4, 5].map((n) => look(1, { offset: n }))), ['ok', 'ok', 'ok', 'warn', 'deny'], tool);
+  }
+});
+
 test('distinct calls never trip the guard', () => {
   assert.deepEqual(run([bash('git status'), bash('ls -la /tmp'), bash('node --version')]), [
     'ok',
