@@ -7,6 +7,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync, execFileSync } from '../shared/child-process.mjs';
+import { resolveProjectShell } from './project-guard-bridge.mjs';
 import { STEPS, stepsFor, runStep, runSteps, mergeOutputs, failureOf, startBackgroundLane, hookCommand, wallBudgetMs } from './claude-hook.mjs';
 import { mirrorFor, callHub } from './bridge-hook.js';
 import { ClaudeAdapter } from '../bridge/claude-adapter.mjs';
@@ -343,13 +344,7 @@ test('startBackgroundLane: one detached copy of the entry, the payload on its st
 
 // ── the bootstrap: the synced settings reach a workstation before its checkout has the entry ──
 
-/** A POSIX sh: on PATH, else the one Git for Windows ships beside git. */
-function findSh() {
-  if (!spawnSync('sh', ['-c', 'exit 0'], { windowsHide: true }).error) return 'sh';
-  const exec = execFileSync('git', ['--exec-path'], { encoding: 'utf8', windowsHide: true }).trim();
-  return path.resolve(exec, '..', '..', '..', 'usr', 'bin', 'sh.exe');
-}
-const SH = findSh();
+const SH = resolveProjectShell();
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', '-c', 'commit.gpgsign=false', ...args],
   { cwd, windowsHide: true, stdio: 'pipe' });
 

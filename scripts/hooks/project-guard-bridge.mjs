@@ -15,6 +15,7 @@ import path from 'node:path';
 import { spawnSync } from '../shared/child-process.mjs';
 import { fileURLToPath } from 'node:url';
 import { isTrustedRepo } from '../runtime/repo-automode.mjs';
+import { resolveCommand } from '../runtime/win-spawn.mjs';
 import { agyToCanonicalPayload, stripAgyPromptEnvelope } from '../shared/agy-payload.mjs';
 import { ownPython, OWN_ROOT } from '../shared/own-python.mjs';
 import { matchesBashAllow } from '../shared/claude-policy.mjs';
@@ -216,6 +217,18 @@ const isShellGuardWrapper = (cmd) =>
   (cmd.includes('.claude/hooks/deny-commands.cjs') || cmd.includes('.claude/hooks/deny-commands.js'))
   && cmd.includes('.claude/hooks/deny-rules.json');
 
+/** Git for Windows normally adds only its cmd directory to PATH. Never search the checkout or run a batch shim. */
+export function resolveProjectShell({ platform = process.platform, env = process.env } = {}) {
+  if (platform !== 'win32') return 'sh';
+  const dirs = (env.PATH || env.Path || '').split(';').filter(path.isAbsolute).join(';');
+  const native = (name, PATH = dirs) => resolveCommand(name, { platform, env: { PATH, PATHEXT: '.exe' } });
+  const shell = native('sh');
+  if (shell) return shell;
+  const git = native('git');
+  if (!git || !/^(cmd|bin)$/i.test(path.basename(path.dirname(git)))) return null;
+  return native('sh', path.resolve(path.dirname(git), '..', 'usr', 'bin'));
+}
+
 function runOneHandler(handler, { repoRoot, cwd, payload, payloadJson, childEnv, run = spawnSync }) {
   const cmd = String(handler?.command ?? '').trim();
   if (!cmd) return { code: 0, stdout: '', stderr: '' };
@@ -225,11 +238,17 @@ function runOneHandler(handler, { repoRoot, cwd, payload, payloadJson, childEnv,
     return runDeclarativeShellGuard({ repoRoot, cwd, payload, payloadJson, childEnv, timeout, run });
   }
   const nodeArgv = tokenizeNodeCommand(cmd, repoRoot);
-  if (nodeArgv) {
-    const r = run(process.execPath, nodeArgv, { cwd: repoRoot, input: payloadJson, encoding: 'utf8', timeout, env: childEnv, windowsHide: true });
-    return { code: r.status ?? 1, stdout: r.stdout || '', stderr: r.stderr || '' };
+  const file = nodeArgv ? process.execPath : resolveProjectShell({ env: childEnv });
+  const r = file && run(file, nodeArgv ?? ['-c', cmd], {
+    cwd: nodeArgv ? repoRoot : cwd, input: payloadJson, encoding: 'utf8', timeout, env: childEnv, windowsHide: true,
+  });
+  if (!file || r.error) {
+    const cause = file ? r.error.code || r.error.name : 'ENOENT';
+    const door = !nodeArgv && cause === 'ENOENT'
+      ? 'check the working directory and put sh or Git for Windows on PATH'
+      : 'check this event in .claude/settings*.json and its launcher';
+    return { notice: `[project-hook] ${payload.hook_event_name} via ${nodeArgv ? 'node' : 'sh'} failed (${cause}) -- door: ${door}` };
   }
-  const r = run('sh', ['-c', cmd], { cwd, input: payloadJson, encoding: 'utf8', timeout, env: childEnv, windowsHide: true });
   return { code: r.status ?? 1, stdout: r.stdout || '', stderr: r.stderr || '' };
 }
 
@@ -417,6 +436,7 @@ export function runProjectGuards(hostEvent, input = {}, {
   let shellGuardRan = false;
 
   const collectResult = (res) => {
+    if (res.notice) { contexts.push(res.notice); return; }
     if (res.code === 2) {
       const msg = res.stderr.trim() || 'blocked by project hook';
       if (claudeEvent === 'PreToolUse') denies.push(msg); else blocks.push(msg);

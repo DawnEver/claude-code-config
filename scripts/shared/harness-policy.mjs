@@ -2,6 +2,11 @@
 // config and the host hooks enforce. Each policy is data here; setup (codex-config-compose.mjs) renders what
 // it needs into the live file, and the hook (scripts/hooks/codex-hook.mjs) reads the same object.
 
+// Only installed Codex events may name receipt files. Installation and observation use the same set.
+export const CODEX_HOOK_EVENTS = Object.freeze([
+  'SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'PostToolUse', 'Stop', 'SessionEnd',
+]);
+
 /**
  * GOAL-ENDS-BY-USER (PROPOSED: no journaled ruling found; awaits the user receipt): only the user pauses or blocks a goal. Codex's goal tools take
  * the generic PreToolUse path, so its `update_goal` call is refused for a status the agent may not set
