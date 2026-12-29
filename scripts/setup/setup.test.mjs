@@ -45,8 +45,17 @@ test('parseSetupArgs: reads the flags setup understands', () => {
 test('parseSetupArgs: --machine <NAME>', () => {
   const { machine, machineFlagPresent } = parseSetupArgs(['--machine', 'host-a']);
   assert.deepEqual({ machine, machineFlagPresent }, { machine: 'host-a', machineFlagPresent: true });
-  assert.equal(parseSetupArgs(['--machine']).machineFlagPresent, true);
-  assert.equal(parseSetupArgs(['--machine']).machine, undefined);
+  assert.throws(() => parseSetupArgs(['--machine']), /--machine/);
+});
+
+test('parseSetupArgs: an unknown or malformed check can never request an installation', () => {
+  for (const argv of [['--chek'], ['check'], ['--dry-run'], ['--update', '--chek'], ['--check=false'],
+    ['--machine', '--check'], ['--sync-dir'], ['--check', '--replace'], ['--update', '--check'],
+    ['--'], ['--machine=--check'], ['--update', '--machine', 'not a name'], ['--update', '--sync-dir='],
+    ['--update', '--sync-dir=--check'], ['--sync-dir', ' '], ['--machine', 'a', '--machine', 'b']]) {
+    assert.throws(() => parseSetupArgs(argv), /--check/, argv.join(' '));
+  }
+  assert.equal(parseSetupArgs(['--update', '--machine', 'host-a', '-r']).machine, 'host-a');
 });
 
 test('parseSetupArgs: setup() takes options, so a caller cannot leak its own argv', () => {

@@ -2,6 +2,7 @@
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { parseArgs } from 'node:util';
 import { execFileSync, spawnSync } from '../shared/child-process.mjs';
 import { fileURLToPath } from 'url';
 import { checkMacNotify } from './check-mac-notify.js';
@@ -508,17 +509,38 @@ function expandHome(p, home) {
  * destructive `--sync-dir` from its own command line.
  */
 export function parseSetupArgs(argv = []) {
-  const idx = argv.indexOf('--sync-dir');
-  const mIdx = argv.indexOf('--machine');
+  // With no flags this command installs links and services. Never let an unrecognised
+  // diagnostic flag (or a missing value before it) fall through to that default.
+  let values;
+  try {
+    const parsed = parseArgs({ args: argv, tokens: true, options: {
+      check: { type: 'boolean' },
+      replace: { type: 'boolean', short: 'r' },
+      update: { type: 'boolean' },
+      'init-sync-dir': { type: 'boolean' },
+      'sync-dir': { type: 'string' },
+      machine: { type: 'string' },
+    } });
+    values = parsed.values;
+    if (parsed.tokens.some(token => token.kind !== 'option')) throw new Error('Setup takes options only');
+    if (parsed.tokens.length !== Object.keys(values).length) throw new Error('Specify each setup option only once');
+    if (values.check && argv.length !== 1) throw new Error('--check must be used alone');
+    if ('machine' in values && (!isValidMachineName(values.machine) || values.machine.startsWith('-')))
+      throw new Error('--machine requires a host name, not a flag');
+    if ('sync-dir' in values && (!values['sync-dir'].trim() || values['sync-dir'].trimStart().startsWith('-')))
+      throw new Error('--sync-dir requires a directory; prefix a relative name starting with "-" with "./"');
+  } catch (error) {
+    throw new Error(`${error.message}. Nothing changed. Use node scripts/setup/setup.js --check for a read-only check.`);
+  }
   return {
-    check: argv.includes('--check'),
-    replace: argv.includes('--replace') || argv.includes('-r'),
-    update: argv.includes('--update'),
-    initSyncDir: argv.includes('--init-sync-dir'),
-    syncDir: idx !== -1 ? argv[idx + 1] : undefined,
-    syncDirFlagPresent: idx !== -1,
-    machine: mIdx !== -1 ? argv[mIdx + 1] : undefined,
-    machineFlagPresent: mIdx !== -1,
+    check: !!values.check,
+    replace: !!values.replace,
+    update: !!values.update,
+    initSyncDir: !!values['init-sync-dir'],
+    syncDir: values['sync-dir'],
+    syncDirFlagPresent: 'sync-dir' in values,
+    machine: values.machine,
+    machineFlagPresent: 'machine' in values,
   };
 }
 
@@ -910,18 +932,20 @@ if (isMain(import.meta.url)) {
     process.exitCode = 1;
   } else {
     const argv = process.argv.slice(2);
-    const options = parseSetupArgs(argv);
+    let options;
+    try { options = parseSetupArgs(argv); }
+    catch (error) { console.error(`ERR   ${error.message}`); process.exitCode = 2; }
     // --update: fast-forward this checkout, then run its NEW setup (scripts/bridge/live-update.mjs).
     // The door for a checkout a live session-bridge channel server runs from.
-    if (options.check) {
+    if (options?.check) {
       if (!checkHarnessConfig()) process.exitCode = 1;
-    } else if (options.update) {
+    } else if (options?.update) {
       process.exitCode = runUpdate({
         checkout: sourceDir,
         table: readProcessTable().table,
         rerun: () => spawnSync(process.execPath, [path.join(sourceDir, 'scripts', 'setup', 'setup.js'), ...argv.filter((a) => a !== '--update')], { stdio: 'inherit' }).status ?? 1,
       });
-    } else {
+    } else if (options) {
       setup(options);
     }
   }
