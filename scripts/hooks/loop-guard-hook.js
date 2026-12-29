@@ -5,7 +5,8 @@
 // Two signals, both scoped to one session and a sliding time/length window:
 //
 //   exact     identical (tool, normalized input) seen before
-//   similar   same tool, input trigram-Jaccard >= similarThreshold
+//   similar   same tool, input trigram-Jaccard >= similarThreshold; of a tool that looks at
+//             one file, only looks at the SAME file (VIEWED_FILE)
 //
 // Escalation: at the warn threshold the call still runs but a reminder is injected
 // via `additionalContext`; at the deny threshold the hook returns
@@ -63,6 +64,10 @@ const BASE_EXEMPT = [
   'request_user_input_async',
   ...AGY_POLLING_TOOLS,
 ];
+
+// The file a looking tool looks at, by its input field. Two files are two questions however alike their
+// paths read: numbered images of one report differ in a digit (2026-12-29: a review was stopped at the fourth).
+const VIEWED_FILE = { Read: 'file_path', view_image: 'path' };
 
 const num = (raw, fallback) => {
   const n = Number(raw);
@@ -208,6 +213,8 @@ function evaluate(entries, { tool, input, now }, cfg = loadConfig()) {
   const norm = normalize(input);
   const hash = crypto.createHash('sha1').update(`${tool}\u0000${norm}`).digest('hex').slice(0, 16);
   const grams = trigrams(norm);
+  const viewed = input?.[VIEWED_FILE[tool?.replace(/^functions\./, '')]];
+  const file = typeof viewed === 'string' ? normalize(viewed) : undefined;
 
   const live = entries.filter((e) => now - e.ts < cfg.windowMs).slice(-cfg.maxEntries);
 
@@ -219,10 +226,10 @@ function evaluate(entries, { tool, input, now }, cfg = loadConfig()) {
       exact++;
       continue;
     }
-    if (jaccard(grams, new Set(e.grams)) >= cfg.similarThreshold) similar++;
+    if (e.file === file && jaccard(grams, new Set(e.grams)) >= cfg.similarThreshold) similar++;
   }
 
-  const entry = { tool, hash, grams: [...grams].slice(0, 400), ts: now };
+  const entry = { tool, hash, grams: [...grams].slice(0, 400), ts: now, file };
   const next = [...live, entry].slice(-cfg.maxEntries);
   const mins = Math.round(cfg.windowMinutes);
   const attempt = exact + 1;
