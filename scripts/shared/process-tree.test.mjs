@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ancestorsOf, isClaudeProcess, parseTable, readProcessTable } from './process-tree.mjs';
+import { enterProfile, tempDir, testProfile } from './temp-dir.mjs';
 
 test('ancestorsOf walks up from a pid; the first claude CLI above it skips shells and shims', () => {
   const table = new Map([
@@ -38,7 +39,9 @@ test('a table the OS will not give is named, never an empty table read as "no pr
 
 // A cold CIM query on a fresh Windows CI runner under load ran past the old 10 s budget (2026-11-17);
 // the channel, its one user, reads it once at start, so it may take its time.
-test('the live table holds this process and its parent', () => {
+test('the live table holds this process and its parent', t => {
+  // Windows PowerShell writes StartupProfileData-NonInteractive even with -NoProfile.
+  if (process.platform === 'win32') t.after(enterProfile(testProfile(tempDir('powershell-'))));
   const { table, error } = readProcessTable({ timeoutMs: 60_000 });
   assert.equal(error, null, `the process table is unavailable here: ${error}`);
   assert.equal(table.get(process.pid)?.ppid, process.ppid, 'this process, with its parent');

@@ -44,6 +44,28 @@ test('planted control: the scan flags a test that calls mkdtempSync or tmpdir() 
   assert.deepEqual(offenders(Object.keys(planted), (f) => planted[f]), ['a.test.mjs', 'b.test.mjs']);
 });
 
+test('run-tests confines both the host home and the active Codex home to its own temp root', () => {
+  const dir = tempDir('run-tests-');
+  const probe = join(dir, 'home.test.mjs');
+  writeFileSync(probe, `
+    import assert from 'node:assert/strict';
+    import os from 'node:os';
+    import path from 'node:path';
+    assert.equal(path.dirname(os.homedir()), os.tmpdir());
+    assert.equal(process.env.CODEX_HOME, path.join(os.homedir(), '.codex'));
+    if (process.platform === 'win32') {
+      assert.equal(process.env.APPDATA, path.join(os.homedir(), 'AppData', 'Roaming'));
+      assert.equal(process.env.LOCALAPPDATA, path.join(os.homedir(), 'AppData', 'Local'));
+    }
+    assert.ok(!process.env.CLAUDE_SYNC_DIR);
+  `);
+  const run = runSuite([probe], { stdio: 'pipe', cwd: dir });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.deepEqual(run.left, []);
+  writeFileSync(probe, "import fs from 'node:fs'; fs.mkdirSync(process.env.CODEX_HOME);\n");
+  assert.deepEqual(runSuite([probe], { stdio: 'pipe', cwd: dir }).left, ['home']);
+});
+
 test('run-tests refuses a run that leaves an entry in the temp root, and passes a clean one', () => {
   const dir = tempDir('run-tests-');
   const leaky = join(dir, 'leaky.test.mjs');
