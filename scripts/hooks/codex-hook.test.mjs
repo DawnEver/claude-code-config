@@ -8,7 +8,26 @@ import path from 'node:path';
 import { spawnSync } from '../shared/child-process.mjs';
 import { fileURLToPath } from 'node:url';
 import { tempDir } from '../shared/temp-dir.mjs';
+import { hookDefinitionId, inspectCodexHooks, installCodexHooks, managedCodexHooks } from '../setup/codex-hooks.mjs';
 const runCodexHook = (input, deps = {}) => dispatchCodexHook(input, { repair: () => {}, ...deps });
+
+test('each installed event records only its own definition, never the prompt or an arbitrary event path', async () => {
+  const codexDir = tempDir('codex-receipts-');
+  const options = { codexDir, scriptsDir: fileURLToPath(new URL('../', import.meta.url)) };
+  installCodexHooks(options);
+  const quiet = { env: { CODEX_HOME: codexDir }, projectHooks: null, guard: () => null, notify: () => {},
+    sync: () => {}, heal: () => {}, doctor: () => {}, remind: () => {} };
+  for (const event of [...Object.keys(managedCodexHooks(options)), '../unknown']) {
+    await runCodexHook({ hook_event_name: event, prompt: 'private' }, { ...quiet, definition: hookDefinitionId(options, event) });
+  }
+  const state = inspectCodexHooks(options);
+  assert.deepEqual(Object.keys(state.events).filter(event => !state.events[event].executed), []);
+  assert.equal(fs.existsSync(path.join(codexDir, 'unknown.json')), false);
+  for (const event of Object.keys(state.events)) {
+    const receipt = JSON.parse(fs.readFileSync(path.join(codexDir, 'harness-hooks', event + '.json'), 'utf8'));
+    assert.deepEqual(Object.keys(receipt).sort(), ['at', 'definition']);
+  }
+});
 
 test('startup orders synchronization before healing and doctor, never syncs resume/compact', async () => {
   const calls = [];

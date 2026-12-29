@@ -4,11 +4,10 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { writeFileAtomic } from './codex-config-file.mjs';
+import { CODEX_HOOK_EVENTS } from '../shared/harness-policy.mjs';
 
 const PREFIX = 'cc-config:';
 const own = h => h?.statusMessage?.startsWith(PREFIX) && /codex-hook\.mjs/.test(h.command ?? '');
-// Every turn-level event the project's hooks need (task binding, recall, walls, the Stop pass).
-const events = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'PostToolUse', 'Stop', 'SessionEnd'];
 const timeoutFor = event => event === 'SessionEnd' ? 3 : event === 'SessionStart' ? 120 : event === 'Stop' ? 60 : event === 'UserPromptSubmit' ? 30 : 5;
 const commandFor = argv => {
   const data = Buffer.from(JSON.stringify(argv)).toString('base64');
@@ -22,7 +21,7 @@ export function hookDefinitionId({ scriptsDir, node = process.execPath }, event)
 
 export function managedCodexHooks({ scriptsDir, node = process.execPath }) {
   const script = path.join(scriptsDir, 'hooks', 'codex-hook.mjs');
-  return Object.fromEntries(events.map(event => {
+  return Object.fromEntries(CODEX_HOOK_EVENTS.map(event => {
     // Only fixed code and base64 enter a shell. Local paths are decoded as argv data,
     // never interpreted as shell substitutions on POSIX, cmd or PowerShell.
     const command = commandFor([node, script, '--event', event, '--definition', hookDefinitionId({ scriptsDir, node }, event)]);
@@ -74,10 +73,10 @@ export function inspectCodexHooks({ codexDir = path.join(os.homedir(), '.codex')
         .map(g => ({ ...g, hooks: g.hooks.filter(own) }))) === JSON.stringify(groups));
   } catch { /* malformed user data is reported, never rewritten */ }
   const observed = {};
-  for (const event of events) {
+  for (const event of CODEX_HOOK_EVENTS) {
     let receipt;
     try { receipt = JSON.parse(fs.readFileSync(path.join(codexDir, 'harness-hooks', `${event}.json`), 'utf8')); } catch { /* not yet executed */ }
     observed[event] = { executed: installed && receipt?.definition === hookDefinitionId({ scriptsDir, node }, event), at: receipt?.at ?? null };
   }
-  return { installed, executed: installed && events.every(event => observed[event].executed), events: observed };
+  return { installed, executed: installed && CODEX_HOOK_EVENTS.every(event => observed[event].executed), events: observed };
 }

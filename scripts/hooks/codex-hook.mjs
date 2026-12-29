@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync, spawn } from '../shared/child-process.mjs';
 import { isMain } from '../shared/is-main.mjs';
 import { resolveCodexHome } from '../shared/codex-home.mjs';
-import { goalEndsByUser } from '../shared/harness-policy.mjs';
+import { CODEX_HOOK_EVENTS, goalEndsByUser } from '../shared/harness-policy.mjs';
 
 const SCRIPTS = fileURLToPath(new URL('../', import.meta.url));
 const homeOf = env => resolveCodexHome({ env });
@@ -79,7 +79,7 @@ export async function runCodexHook(input, deps = {}) {
     if (result?.status === 'deferred') messages.push('[cc-config] Protected cache repair deferred within the tool-start budget; run node scripts/setup/update-codex-plugins.mjs --repair in cc-config when idle.');
     return result;
   };
-  if (['SessionStart', 'PreToolUse', 'PermissionRequest', 'SessionEnd'].includes(event))
+  if (CODEX_HOOK_EVENTS.includes(event))
     await attempt(() => (deps.receipt ?? recordReceipt)(event, env, deps.definition));
   if (event === 'SessionStart' && (!input.source || ['startup', 'resume', 'fork'].includes(input.source))) {
     if (!input.source || input.source === 'startup') {

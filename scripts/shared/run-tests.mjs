@@ -2,10 +2,11 @@
 // the run if anything is left in it. That is the full-suite proof that tests reclaim every temp entry they make
 // (through `temp-dir.mjs`) -- including the ones made by the scripts they spawn, which inherit the env.
 import { spawnSync } from './child-process.mjs';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isMain } from './is-main.mjs';
+import { testProfile } from './temp-dir.mjs';
 
 export const SUITE = [
   'skills/migrate/*.test.mjs', 'scripts/hooks/*.test.mjs', 'system-prompt/*.test.mjs', 'scripts/shared/*.test.mjs',
@@ -18,11 +19,25 @@ export function runSuite(files, { base = tmpdir(), stdio = 'inherit', cwd = proc
   const root = mkdtempSync(join(base, 'cc-config-suite-'));
   // NODE_TEST_CONTEXT would make a nested `node --test` (this runner under test) report to its parent, not run.
   const { NODE_TEST_CONTEXT, ...inherited } = process.env;
-  const env = { ...inherited, TMP: root, TEMP: root, TMPDIR: root };
-  const run = spawnSync(process.execPath, ['--test', ...files], { stdio, env, cwd, encoding: 'utf8' });
-  const left = readdirSync(root);
-  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  return { status: run.status ?? 1, left, stdout: run.stdout ?? '' };
+  // A relink reads the active profile independently of HOME. A test that forgets to isolate
+  // either profile must fail the leak check, never rewrite the launcher's live hooks.
+  const home = join(root, 'home');
+  const env = { ...inherited, TMP: root, TEMP: root, TMPDIR: root, ...testProfile(home) };
+  // Windows tools initialise the profile's Roaming folder even on a read. Provide the
+  // standard empty directories ourselves and reclaim only empty ones before checking.
+  const profile = [home];
+  if (process.platform === 'win32') profile.push(join(home, 'AppData'), env.APPDATA, env.LOCALAPPDATA);
+  try {
+    for (const dir of profile) mkdirSync(dir);
+    const run = spawnSync(process.execPath, ['--test', ...files], { stdio, env, cwd, encoding: 'utf8' });
+    for (const dir of profile.reverse()) {
+      try { rmdirSync(dir); }
+      catch (error) { if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(error.code)) throw error; }
+    }
+    return { status: run.status ?? 1, left: readdirSync(root), stdout: run.stdout ?? '', stderr: run.stderr ?? '' };
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
 }
 
 if (isMain(import.meta.url)) {

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFileSync } from '../shared/child-process.mjs';
 import { fileURLToPath } from 'node:url';
 import { depsChanged, updateOwnDeps, venvStateFile, repoRootFrom, REPO, formatPull, formatReminder, parseBranchStatus, formatMergeFailure, isStartup } from './sync-hook.js';
-import { tempDir } from '../shared/temp-dir.mjs';
+import { enterProfile, tempDir, testProfile } from '../shared/temp-dir.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -136,7 +136,7 @@ function fixture() {
 /** Run the hook as a separate process, as the harness would. */
 // A successful pull re-runs checkLinks(), which writes into ~/.claude, ~/.codex and ~/.gemini:
 // the child gets a throwaway HOME so a test never edits the live hosts (it once broke agy's hooks.json).
-const TEST_HOME = tempDir('sync-hook-home-');
+const TEST_PROFILE = tempHome();
 
 function runHook(repo, mode, payload = {}, extraEnv = {}) {
   // A session started by a provider launcher exports the already-synced marker;
@@ -145,8 +145,7 @@ function runHook(repo, mode, payload = {}, extraEnv = {}) {
   const raw = execFileSync(process.execPath, [path.join(HERE, 'sync-hook.js'), mode], {
     cwd: repo, encoding: 'utf8', input: JSON.stringify(payload),
     stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
-    env: { ...env, HOME: TEST_HOME, USERPROFILE: TEST_HOME, CODEX_HOME: path.join(TEST_HOME, '.codex'), CLAUDE_SYNC_DIR: '',
-      ...IDENT, CLAUDE_SYNC_REPO: repo, ...extraEnv },
+    env: { ...env, ...TEST_PROFILE, ...IDENT, CLAUDE_SYNC_REPO: repo, ...extraEnv },
   }).trim();
   return raw ? JSON.parse(raw).systemMessage : null;
 }
@@ -274,8 +273,31 @@ test('integration: an untracked file alone does not block the update', () => {
 
 // A home with no provider cache: the post-pull refresh must fail loudly there, never touch the real one.
 function tempHome() {
-  const home = tempDir('sync-hook-home-');
-  return { HOME: home, USERPROFILE: home };
+  return testProfile(tempDir('sync-hook-home-'));
+}
+
+// The post-pull relink imports setup.js once per process. Its directory constants belong to
+// one test profile, never to the launcher's CODEX_HOME or the child-process fixtures.
+const RELINK_PROFILE = tempHome();
+async function inRelinkProfile(run) {
+  const profile = RELINK_PROFILE;
+  const codexDir = profile.CODEX_HOME;
+  fs.mkdirSync(codexDir, { recursive: true });
+  fs.writeFileSync(path.join(codexDir, 'hooks.json'), '{}');
+  const restore = enterProfile(profile);
+  try {
+    const { inspectCodexHooks } = await import('../setup/codex-hooks.mjs');
+    const { PROVIDER_CACHE_PATH } = await import('../shared/provider-cache.mjs');
+    const setup = await import('../setup/setup.js');
+    assert.equal(setup.codexDir, codexDir);
+    assert.equal(setup.claudeDir, path.join(profile.HOME, '.claude'));
+    assert.equal(PROVIDER_CACHE_PATH, path.join(setup.claudeDir, 'provider-cache.json'));
+    await run();
+    const scriptsDir = path.join(profile.HOME, '.claude', 'scripts');
+    assert.ok(inspectCodexHooks({ codexDir, scriptsDir }).installed, 'the relink installed into the test profile');
+  } finally {
+    restore();
+  }
 }
 
 // A hook that hands the update off starts the real detached `--deps` run: it sits in the clone, makes its worktree
@@ -328,12 +350,10 @@ test('integration: a dependency update moves the tree, then bootstraps the env t
   const target = git(lab.a, 'rev-parse', 'HEAD');
   const calls = [];
   const build = (opts) => { calls.push({ opts, liveHead: git(lab.b, 'rev-parse', 'HEAD') }); return { ok: true }; };
-  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-  Object.assign(process.env, tempHome());
-  try {
+  await inRelinkProfile(async () => {
     assert.equal(await updateOwnDeps(lab.b, { build, refresh: async () => null }), null);
     assert.equal(fs.existsSync(venvStateFile()), false, 'a success clears the state record');
-  } finally { Object.assign(process.env, saved); }
+  });
   assert.deepEqual(calls, [{ opts: { root: lab.b }, liveHead: target }], 'one bootstrap, after the tree moved');
 });
 
@@ -342,14 +362,12 @@ test('integration: a failed bootstrap is recorded with the setup door as its rem
   fs.writeFileSync(path.join(lab.a, 'uv.lock'), 'lock v2\n');
   git(lab.a, 'add', '.'); git(lab.a, 'commit', '--quiet', '-m', 'relock'); git(lab.a, 'push', '--quiet');
   let refreshed = false;
-  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-  Object.assign(process.env, tempHome());
-  try {
+  await inRelinkProfile(async () => {
     const error = await updateOwnDeps(lab.b, { build: () => ({ error: 'boom' }), refresh: async () => { refreshed = true; return null; } });
     assert.match(error, /boom — run: node scripts\/setup\/setup\.js/);
     assert.doesNotMatch(error, /uv sync/);
     assert.match(JSON.parse(fs.readFileSync(venvStateFile(), 'utf8')).error, /boom/, 'recorded for the retry');
-  } finally { Object.assign(process.env, saved); }
+  });
   assert.equal(refreshed, false, 'the cache is refreshed only against a built env');
 });
 

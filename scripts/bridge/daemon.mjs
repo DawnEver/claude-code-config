@@ -52,7 +52,7 @@ import { UsageScanner, sources as usageSources } from '../usage/scan.mjs';
 import { UsagePush } from '../usage/push.mjs';
 import { STATUS, TOPIC_ICON_COLORS } from '../dashboard/public/shared/vocab.mjs';
 import { newSession, onActivity, onIdleTick, onDown, onTopicGone, onTopicFoundClosed, cacheEntry } from './lifecycle.mjs';
-import { readBridgeConfig, bridgeAllowlist, gitContext, writePrivateFile, bridgeSourceRevision, bridgeConfigRevision, configSummary, applyConfigChange } from './context.mjs';
+import { readBridgeConfig, bridgeAllowlist, gitContext, writePrivateFile, bridgeSourceRevision, bridgeStartupSource, bridgeConfigRevision, configSummary, applyConfigChange } from './context.mjs';
 import { BRIDGE_RUNTIME_DIR, RUNTIME_FILE } from './runtime-paths.mjs';
 
 /** How long a request for the human may be handled at the machine before anyone is mentioned. */
@@ -938,7 +938,7 @@ async function codexLoop(codex, log, signal, everyMs = 15000) {
 }
 
 export async function main() {
-  const sourceRevision = bridgeSourceRevision();
+  const startup = bridgeStartupSource();
   const logIdx = process.argv.indexOf('--log');
   const logFile = logIdx > 0 ? process.argv[logIdx + 1] : null;
   if (logFile) fs.mkdirSync(path.dirname(logFile), { recursive: true });
@@ -972,7 +972,7 @@ export async function main() {
   // and ensure.mjs compute -- never the merged `config`, whose allowlist the settings do not carry:
   // that mismatch read as a change every minute and handed the daemon over every minute.
   const startConfig = bridgeConfigRevision();
-  writePrivateFile(RUNTIME_FILE, JSON.stringify({ port, token: claude.token, pid: process.pid, sourceRevision, configRevision: startConfig }, null, 2));
+  writePrivateFile(RUNTIME_FILE, JSON.stringify({ port, token: claude.token, pid: process.pid, ...startup, configRevision: startConfig }, null, 2));
   const codex = new CodexHomes({ create: (home, refPrefix) => new CodexAdapter({ home, refPrefix, sources: config.codexSources, wake: (o) => new ForgeWake(o),
     localObserver: new CodexLocalObserver({ root: path.join(home, 'sessions'), sources: config.codexSources }) }) });
   // The pinned card's account and load: the dashboard push's last reading, else a sample of its own.
@@ -1005,7 +1005,7 @@ export async function main() {
     try {
       // A cloud client may have detached the shared settings: re-link first, so this reads what the other hosts read.
       for (const d of healSyncLinks().repaired) log(`config: re-linked ${path.basename(d)} to the sync dir`);
-      if (bridgeSourceRevision() === sourceRevision && bridgeConfigRevision() === startConfig) return;
+      if (bridgeSourceRevision() === startup.sourceRevision && bridgeConfigRevision() === startConfig) return;
       handedOver = true;
       log('config or source changed: handing over to a fresh daemon');
       spawn(process.execPath, [fileURLToPath(new URL('./ensure.mjs', import.meta.url)), '--replace'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();

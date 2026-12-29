@@ -111,6 +111,7 @@ test('doctor detects native updates that leave a cache root but delete its prote
   assert.equal(checkProtectedCodexCaches({ codexHome: home })[0].level, 'WARN');
 });
 import { CLAUDE_LINKS } from './setup.js';
+import { bridgeSourceRevision } from '../bridge/context.mjs';
 import { sendSpool, spool } from '../hooks/bridge-spool.mjs';
 import { tempDir } from '../shared/temp-dir.mjs';
 
@@ -144,6 +145,56 @@ test('checkBridgeSpool: a held entry and a session long without a channel FAIL; 
   const kept = check().find((f) => f.id === 'bridge-spool-backlog');
   assert.equal(kept.level, 'WARN');
   assert.match(kept.title, /holds 2 mirror calls/);
+  for (const { detail } of [held, kept]) {
+    assert.match(detail, /--dry-run/);
+    assert.match(detail, /original session/);
+    assert.match(detail, /PID/);
+    assert.match(detail, /approval/);
+    assert.doesNotMatch(detail, /secret text/);
+  }
+  assert.equal(fs.readFileSync(path.join(dir, 'spool.held.jsonl'), 'utf8'), line(now) + '\n');
+});
+
+test('runChecks follows the bridge startup checkout even when the other checkout still matches', () => {
+  const home = tmp(), repoRoot = tmp();
+  const bridge = path.join(home, '.claude', 'bridge'), runtime = path.join(bridge, 'runtime');
+  const source = (root) => path.join(root, 'scripts', 'bridge', 'daemon.mjs');
+  const install = (root) => {
+    for (const dir of ['bridge', 'shared']) fs.mkdirSync(path.join(root, 'scripts', dir), { recursive: true });
+    fs.writeFileSync(source(root), '// installed\n');
+  };
+  const started = (root, sourceKind) => fs.writeFileSync(path.join(bridge, 'runtime.json'),
+    JSON.stringify({ pid: process.pid, sourceKind, sourceRevision: bridgeSourceRevision(root) }));
+  const check = () => runChecks({ home, repoRoot, syncDir: repoRoot }).filter((f) => f.id === 'bridge-revision');
+  fs.mkdirSync(bridge, { recursive: true });
+  install(repoRoot);
+  started(repoRoot);
+  assert.deepEqual(check(), [], 'a receipt without a source kind and no runtime checkout uses control');
+  started(repoRoot, 'runtime');
+  assert.match(check()[0].title, /cannot compare/, 'a named runtime must never fall back to control');
+  install(runtime);
+  started(repoRoot, 'control');
+  fs.writeFileSync(source(repoRoot), '// changed control\n');
+  assert.match(check()[0].title, /differs/, 'the runtime still has the old control fingerprint');
+  started(repoRoot, 'control');
+  assert.deepEqual(check(), [], 'a control launch does not use the runtime');
+  started(runtime);
+  assert.deepEqual(check(), [], 'an untagged receipt prefers the installed runtime');
+  started(runtime, 'runtime');
+  assert.deepEqual(check(), []);
+  assert.deepEqual(checkBridgeRevision({ runtimeFile: path.join(bridge, 'runtime.json'), repoRoot: path.join(home, 'absent') }),
+    [], 'a runtime-only installation does not need a control checkout');
+  fs.writeFileSync(source(runtime), '// changed runtime\n');
+  assert.match(check()[0].title, /differs/, 'a runtime change must still warn');
+});
+
+test('a bridge startup receipt cannot direct doctor to an arbitrary checkout', () => {
+  const runtimeFile = path.join(tmp(), 'runtime.json');
+  fs.writeFileSync(runtimeFile, JSON.stringify({ pid: process.pid, sourceKind: tmp(), sourceRevision: 'same' }));
+  let reads = 0;
+  const [issue] = checkBridgeRevision({ runtimeFile, revision: () => { reads++; return 'same'; } });
+  assert.equal(reads, 0);
+  assert.equal(issue.level, 'WARN');
 });
 
 test('checkBridgeRevision is read-only and distinguishes inactive, unknown, current and stale code', () => {

@@ -15,6 +15,28 @@ export function tempDir(prefix = 'cc-config-test-', base = tmpdir()) {
   return dir;
 }
 
+/** A launcher's active Codex profile and sync override take precedence over HOME. Isolate all three. */
+export function testProfile(home) {
+  const profile = { HOME: home, USERPROFILE: home, CODEX_HOME: join(home, '.codex'), CLAUDE_SYNC_DIR: '' };
+  if (process.platform === 'win32') {
+    profile.APPDATA = join(home, 'AppData', 'Roaming');
+    profile.LOCALAPPDATA = join(home, 'AppData', 'Local');
+  }
+  return profile;
+}
+
+/** Use only in a serial test; register the returned restore function with t.after or finally. */
+export function enterProfile(profile) {
+  const saved = Object.keys(profile).map(key => [key, process.env[key]]);
+  Object.assign(process.env, profile);
+  return () => {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  };
+}
+
 /** Remove every directory `tempDir` made so far (the exit hook calls it; a test may call it early). */
 export function reclaimTempDirs() {
   for (const dir of made) {

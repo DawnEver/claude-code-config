@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { OWN_ROOT } from '../shared/own-python.mjs';
 import {
   findProjectRootWithClaudeSettings,
+  resolveProjectShell,
   runProjectGuards,
   stripAgyPromptEnvelope,
   codexToCanonicalPayload,
@@ -197,6 +198,54 @@ test('trusted repositories enforce deny-commands (fail closed when missing), hoo
     toolCall: { name: 'run_command', args: { CommandLine: 'node .claude/hooks/py.cjs -m dev_lab.dev.agent_guard --install' } },
   }, { host: 'agy', trust, runGit });
   assert.equal(repair.denyReason, undefined);
+});
+
+test('Windows uses a native shell from PATH or the Git installation, not a batch shim', () => {
+  const dir = tempDir('Git with spaces-');
+  const cmd = path.join(dir, 'cmd');
+  const bin = path.join(dir, 'usr', 'bin');
+  fs.mkdirSync(cmd);
+  fs.mkdirSync(bin, { recursive: true });
+  const shell = () => resolveProjectShell({ platform: 'win32', env: { Path: cmd } });
+  fs.writeFileSync(path.join(cmd, 'sh.cmd'), '');
+  fs.writeFileSync(path.join(bin, 'sh.exe'), '');
+  assert.equal(shell(), null);
+  fs.writeFileSync(path.join(cmd, 'git.exe'), '');
+  assert.equal(shell(), path.join(bin, 'sh.exe'));
+  fs.writeFileSync(path.join(cmd, 'sh.exe'), '');
+  assert.equal(shell(), path.join(cmd, 'sh.exe'));
+  assert.equal(resolveProjectShell({ platform: 'linux', env: {} }), 'sh');
+});
+
+// The family launcher is a shell program, not a plain node command. A PATH with only Git's cmd
+// directory used to run the deny engine but silently lose every project lifecycle event on Windows.
+test('a trusted SessionStart shell launcher receives the event, the session and the project root', t => {
+  const command = 'l="$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs"; [ -f "$l" ] || exit 1; node "$l" -m dev_lab.dev.hookdispatch SessionStart';
+  const { root, runGit } = makeRepo(t, { settings: { hooks: { SessionStart: [{ hooks: [{ command }] }] } } });
+  fs.writeFileSync(path.join(root, '.claude', 'hooks', 'py.cjs'), `
+    const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+    console.log(JSON.stringify({ systemMessage: [input.session_id, input.hook_event_name, ...process.argv.slice(2)].join(':') }));
+  `);
+  const result = runProjectGuards('SessionStart', { cwd: root, thread_id: 'thread-1' },
+    { host: 'codex', trust: ['github.com/org/*'], runGit });
+  assert.deepEqual(result.contexts, ['thread-1:SessionStart:-m:dev_lab.dev.hookdispatch:SessionStart']);
+});
+
+test('a project launch error is visible, is not a decision, and never retries a timeout', t => {
+  const command = 'l="$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs"; node "$l"';
+  const { root, runGit } = makeRepo(t, { settings: { hooks: { Stop: [{ hooks: [{ command, timeout: 2 }] }] } } });
+  for (const code of ['ENOENT', 'ETIMEDOUT']) {
+    let calls = 0;
+    const run = (_file, _args, options) => {
+      calls++;
+      assert.equal(options.timeout, 2000);
+      return { status: null, error: { code } };
+    };
+    const result = runProjectGuards('Stop', { cwd: root }, { host: 'codex', trust: ['github.com/org/*'], runGit, run });
+    assert.equal(calls, 1);
+    assert.equal(result.blockReason, undefined);
+    assert.match(result.contexts.join(' '), new RegExp('Stop.*' + code + '.*door:'));
+  }
 });
 
 test('findProjectRootWithClaudeSettings stops at git root', t => {
