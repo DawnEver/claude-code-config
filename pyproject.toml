@@ -28,6 +28,13 @@ dev-lab = { git = "https://github.com/DawnEver/dev-lab.git", branch = "integrate
 [tool.dev_lab.doors]
 NETWORK-VERB = "<venv python> -m dev_lab.dev.netverb -- <git push|fetch|pull|clone|ls-remote|submodule update ...  or  uv lock|add|remove ...>  (retries 3x, then reports a diagnosis); an environment change is <venv python> -m dev_lab.dev.dep --sync, which retries inside"
 
+[tool.dev_lab.hook_adoption]
+# The project guard runs in this checkout too. Its exits use this repo's Node suite and family tools.
+remedies.BARE-TEST-INVOCATION = { kind = "verdict-entry-point", command = "npm test (local measurement; the forge produces the verdict after the push)" }
+remedies.PUSH-NO-VERIFY = { kind = "verdict-entry-point", command = "npm test (local measurement; the forge produces the verdict after the push)" }
+remedies.NETWORK-VERB = { kind = "retry-wrapper", command = "{python} -m dev_lab.dev.netverb -- git <push|fetch|pull|clone|ls-remote> <args>", allow = '\bdev_lab\.dev\.netverb\b' }
+remedies.RAW-PROCESS-KILL = { kind = "process-tree-killer", command = "{python} -m dev_lab.dev.stoprun --pid <root-pid; --dry-run first>", allow = '\bdev_lab\.dev\.stoprun\b' }
+
 [tool.dev_lab.parts]
 output = "output/logs"
 

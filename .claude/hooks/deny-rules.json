@@ -1,0 +1,359 @@
+[
+  {
+    "name": "TREE-HAS-A-LIVE-RUN",
+    "pattern": "(?:git(?:\\s+(?:-[Cc]\\s+\\S+|--[\\w-]+(?:=\\S+)?))*\\s+(?:merge|pull|checkout|switch|reset|apply|am|cherry-pick|rebase|mv|clean|stash(?!\\s+(?:list|show)\\b)|restore(?![^\\n]*\\s--staged\\b)|rm(?![^\\n]*\\s--cached\\b))|\\S*python[\\w.]*\\s+-m\\s+dev_lab\\.dev\\.dep\\b[^\\n]*\\s--(?:sync|lock-upgrade|upgrade-package)|\\S*python[\\w.]*\\s+-m\\s+dev_lab\\.dev\\.netverb\\b[^\\n]*\\s--\\s+git(?:\\s+(?:-[Cc]\\s+\\S+|--[\\w-]+(?:=\\S+)?))*\\s+(?:pull|submodule\\s+update)|(?:\\S*python[\\w.]*\\s+-m\\s+)?pip3?\\s+(?:install|uninstall)|uv(?:\\s+--?[\\w-]+(?:[=\\s][^\\s-]\\S*)?)*?\\s+(?:sync|add|remove|lock(?![^\\n]*--check)|run(?![^\\n]*--no-(?:sync|project))|pip\\s+(?:install|uninstall|sync)))(?![\\w-])",
+    "matches": "command",
+    "reason": "TREE-HAS-A-LIVE-RUN: a run in progress executes this checkout and its .venv; changing either mid-run makes its result describe a tree that never existed.\nA broken .venv is rebuilt beside the live one, which the guard admits: {python} -m dev_lab.dev.dep --bootstrap <root>. Else work in another worktree (git worktree add --detach .claude/worktrees/<name> <sha>), wait, or stop your own run: {python} -m dev_lab.dev.stoprun --pid <pid>.\ndetails: docs-src/dev/refusals.md#tree-has-a-live-run (dev-lab)",
+    "when": "live-run"
+  },
+  {
+    "name": "BACKGROUND-SHELL-IS-BOUNDED",
+    "pattern": "^(?![ \\t]*(?:[A-Za-z_]\\w*=\\S*[ \\t]+)*timeout[ \\t]+(?:-\\S+[ \\t]+)*\\d)",
+    "matches": "line",
+    "reason": "BACKGROUND-SHELL-IS-BOUNDED: a background shell outlives its purpose and its session; the reaper stops one at 50m unless the user granted more.\nStart the line with timeout 50m <command> (compound: timeout 50m bash -c '<line>'; a & fork: lab_commons.launch). Longer: on the user's approval, run {python} -m dev_lab.ops.consent grant <request.json> (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#background-shell-is-bounded (dev-lab)",
+    "when": "background"
+  },
+  {
+    "name": "SLEEP-POLL",
+    "pattern": "(?=[^\\n]*\\b(?:sleep|Start-Sleep)\\b)(?=[^\\n]*(?:dev_lab\\.dev\\.forge(?![\\w])|\\bgh\\s+(?:pr|issue|api|run)\\b|\\btea\\s|/api/v1/repos/|api\\.github\\.com/))",
+    "matches": "line",
+    "reason": "SLEEP-POLL: polling the forge with sleep (D319) spends a read per lap, hears an event a lap late, and wakes nobody when the turn ends.\nWait on the one machine hearer instead, as a bounded background command: {python} -m dev_lab.dev.forgefeed await --session <id> --timeout \"25 min\" (it prints every new comment on each changed thread and moves your read receipt).\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight SLEEP-POLL:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#sleep-poll (dev-lab)",
+    "bypass": "true"
+  },
+  {
+    "name": "TRACKED-CITES-NO-EPHEMERAL",
+    "pattern": "dev_lab\\.dev\\.task[\"\\']?\\s+[\"\\']?(?:close-item|decide|handoff|log|open-item)(?![\\w-])",
+    "matches": "line",
+    "reason": "TRACKED-CITES-NO-EPHEMERAL: a task journal line is append-only: a cite of an ignored path written now is refused at commit and never repairable.\nNo door: rephrase the text before it is appended: cite a memory entry by name or the path as a <placeholder> shape (output/logs/<yy>/<mm>/<dd>/<kind>/) -- a written journal line is append-only, so this is the last point the agent can still change it.\ndetails: docs-src/dev/refusals.md#tracked-cites-no-ephemeral (dev-lab)",
+    "asks": "dev_lab.dev.journaldoor"
+  },
+  {
+    "name": "LEDGER-WRITES-THROUGH-ITS-DOOR",
+    "pattern": "(?:>>?\\s*[\"']?[^\\s\"';&|()<>]*?(?:^|[\\\\/])tasks[\\\\/](?:archive[\\\\/][^\\\\/\\s]+[\\\\/])?[^\\\\/\\s]+[\\\\/](?:TASK|JOURNAL|BACKLOG)\\.md[\"']?(?=[\\s;&|)]|$)|\\btee\\b(?:\\s+-\\S+)*\\s+[\"']?[^\\s\"';&|()<>]*?(?:^|[\\\\/])tasks[\\\\/](?:archive[\\\\/][^\\\\/\\s]+[\\\\/])?[^\\\\/\\s]+[\\\\/](?:TASK|JOURNAL|BACKLOG)\\.md[\"']?(?=[\\s;&|)]|$)|\\bsed\\b[^;&|\\n]*\\s-i\\S*\\s[^;&|\\n]*?[\"']?[^\\s\"';&|()<>]*?(?:^|[\\\\/])tasks[\\\\/](?:archive[\\\\/][^\\\\/\\s]+[\\\\/])?[^\\\\/\\s]+[\\\\/](?:TASK|JOURNAL|BACKLOG)\\.md[\"']?(?=[\\s;&|)]|$)|\\b(?:touch|[Oo]ut-[Ff]ile|[Ss]et-[Cc]ontent|[Aa]dd-[Cc]ontent)\\b[^;&|\\n]*?\\s(?:-\\w+\\s+)?[\"']?[^\\s\"';&|()<>]*?(?:^|[\\\\/])tasks[\\\\/](?:archive[\\\\/][^\\\\/\\s]+[\\\\/])?[^\\\\/\\s]+[\\\\/](?:TASK|JOURNAL|BACKLOG)\\.md[\"']?(?=[\\s;&|)]|$)|\\b(?:cp|mv|[Cc]opy-[Ii]tem|[Mm]ove-[Ii]tem)\\b[^;&|\\n]*\\s[\"']?[^\\s\"';&|()<>]*?(?:^|[\\\\/])tasks[\\\\/](?:archive[\\\\/][^\\\\/\\s]+[\\\\/])?[^\\\\/\\s]+[\\\\/](?:TASK|JOURNAL|BACKLOG)\\.md[\"']?(?=[\\s;&|)]|$)\\s*(?=[;&|)]|$)|\\b(?:mkdir|md|rm|rmdir|rd|del|mv|[Nn]ew-[Ii]tem|ni|[Rr]emove-[Ii]tem|ri|[Mm]ove-[Ii]tem|[Rr]ename-[Ii]tem)\\b[^;&|\\n]*?[\\\\/]+repos[\\\\/]+tasks(?:[\\\\/]|[\"']?(?=[\\s;&|)]|$)))",
+    "matches": "argument",
+    "reason": "LEDGER-WRITES-THROUGH-ITS-DOOR: opening or closing a task is the user`s act and a journal is append-only: a direct write bypasses both.\nwrite through the ledger CLI, `{python} -m dev_lab.dev.task` (its verbs: `{python} -m dev_lab.dev.task --help`), or propose the change to the user\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight LEDGER-WRITES-THROUGH-ITS-DOOR:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#ledger-writes-through-its-door (dev-lab)",
+    "bypass": "true"
+  },
+  {
+    "name": "SUBAGENT-NO-PUSH",
+    "pattern": "(?:git(?:\\.exe)?(?:\\s+-C\\s+\\S+)*\\s+push\\b|(?:sh\\s+)?\\S*with-retry\\.sh\\s+push\\b|\\S*python[\\w.]*(?:\\.exe)?\\s+-m\\s+dev_lab.dev\\.netverb\\b[^\\n]*\\spush\\b|\\S*python[\\w.]*(?:\\.exe)?\\s+-m\\s+dev_lab\\.dev\\.forge\\s+(?:pr\\s+create(?![\\w-])|pr\\s+ready(?![\\w-])|pr\\s+draft(?![\\w-])|pr\\s+hold(?![\\w-])|pr\\s+release(?![\\w-])|pr\\s+close(?![\\w-])|pr\\s+edit(?![\\w-])|pr\\s+continue(?![\\w-])|pr\\s+retarget(?![\\w-])|review\\s+carry(?![\\w-])|pr\\s+close\\-landed(?![\\w-])|pr\\s+close\\-superseded(?![\\w-])|pr\\s+breakglass(?![\\w-])|breakglass\\s+open(?![\\w-])|review\\s+takeover(?![\\w-])|review\\s+again(?![\\w-])|security\\s+release(?![\\w-])|cancel\\-stuck(?![\\w-]))|\\S*python[\\w.]*(?:\\.exe)?\\s+-m\\s+dev_lab\\.dev\\.integrate\\s+(?:promote(?![\\w-]))|\\S*python[\\w.]*(?:\\.exe)?\\s+-m\\s+dev_lab\\.dev\\.branchprune\\s+(?:delete(?![\\w-])|task(?![\\w-]))|gh(?:\\.exe)?\\s+workflow\\s+enable(?![\\w-])|gh(?:\\.exe)?\\s+workflow\\s+disable(?![\\w-])|git(?:\\.exe)?\\b[^\\n]*\\s--no-verify\\b|SKIP=|\\$env:SKIP\\s*=)",
+    "matches": "shell",
+    "reason": "SUBAGENT-NO-PUSH: publishing is the main session`s, and a skipped hook publishes what nobody checked.\nCommit on your lane and hand the commit SHA back to the main session, which merges and pushes; measure the tests you touched: {python} -m dev_lab.dev.verify -- <paths>.\ndetails: docs-src/dev/refusals.md#subagent-no-push (dev-lab)",
+    "scope": "subagent"
+  },
+  {
+    "name": "MAIN-ONLY-DOOR",
+    "pattern": "(?:\\S*python[\\w.]*(?:\\.exe)?\\s+-m\\s+dev_lab\\.dev\\.cloneremove(?![\\w.-])|\\S*python[\\w.]*(?:\\.exe)?\\s+-m\\s+dev_lab\\.dev\\.family\\s+(?:join(?![\\w-]))|\\S*python[\\w.]*(?:\\.exe)?\\s+-m\\s+dev_lab\\.dev\\.sshhold\\s+(?:open(?![\\w-])|run(?![\\w-])|credential(?![\\w-])|close(?![\\w-]))|\\S*python[\\w.]*(?:\\.exe)?\\s+-m\\s+dev_lab\\.ops\\.consent\\s+(?:grant(?![\\w-]))|\\S*python[\\w.]*(?:\\.exe)?\\s+-m\\s+dev_lab\\.dev\\.hpcaccount\\s+(?:deploy\\-fleet(?![\\w-])(?![^\\n;&|]*\\s\\-\\-dry\\-run(?![\\w-]))|forget(?![\\w-])|retention(?![\\w-])|archive\\-clean(?![\\w-])|credential(?![\\w-]))|\\S*python[\\w.]*(?:\\.exe)?\\s+-m\\s+dev_lab\\.dev\\.opsserver(?![\\w.-])(?!\\s+[\\w.-]+\\s+card(?![\\w-])(?![^\\n;&|]*[^\\s;&|])))",
+    "matches": "shell",
+    "reason": "MAIN-ONLY-DOOR: this door is the main session`s alone: it acts on another machine or on shared state under the user`s word.\nHand the exact command back to the main session, which runs it and reads the result. Reading stays yours: {python} -m dev_lab.dev.sshhold status, {python} -m dev_lab.dev.hpcaccount drift-fleet, hpcaccount deploy-fleet --dry-run, and {python} -m dev_lab.dev.opsserver <server|all> card.\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight MAIN-ONLY-DOOR:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#main-only-door (dev-lab)",
+    "scope": "subagent",
+    "bypass": "true"
+  },
+  {
+    "name": "HEAVY-IS-THE-MAIN-SESSIONS",
+    "pattern": "(?:\\S*python[\\w.]*(?:\\.exe)?\\s+-m\\s+dev_lab\\.dev\\.verify\\b[^\\n]*\\s--with-heavy\\b|(?:\\S*python[\\w.]*(?:\\.exe)?\\s+)?\\S*scripts/gate/runner\\.py\\s+(?:gate|heavy)(?![\\w-])|(?:\\S*python[\\w.]*(?:\\.exe)?\\s+)?\\S*scripts/gate/runner\\.py\\b[^\\n]*\\s--with-heavy\\b|\\S*python[\\w.]*(?:\\.exe)?\\s+-m\\s+dev_lab\\.dev\\.forge\\s+request(?![\\w-])|\\S*python[\\w.]*(?:\\.exe)?\\s+-m\\s+lab_commons\\.hpc\\s+(?:run\\s+)?submit(?![\\w-]))",
+    "matches": "command",
+    "reason": "HEAVY-IS-THE-MAIN-SESSIONS: heavy testing is the main session`s: it requests runs on the producer and reads the verdicts, and no local machine runs heavy tests.\nHand the request to the main session: commit on your lane and hand back the SHA; measure only the tests you touched: {python} -m dev_lab.dev.verify -- <paths>.\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight HEAVY-IS-THE-MAIN-SESSIONS:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#heavy-is-the-main-sessions (dev-lab)",
+    "scope": "subagent",
+    "bypass": "true"
+  },
+  {
+    "name": "CONSENT-CODE-FROM-THE-USER",
+    "pattern": "(?:>|\\btee\\b|\\bcp\\b|\\bmv\\b|\\bmkdir\\b|\\btouch\\b|Set-Content|Out-File|Add-Content|New-Item|Copy-Item|Move-Item)[^\\n;&|]*[\\\\/]+state[\\\\/]+consent(?![^\\s\\\\/\"\\';&|])",
+    "matches": "line",
+    "reason": "CONSENT-CODE-FROM-THE-USER: a consent credential is written by the grant from a code the USER gave; a planted one forges the consent.\nWrite the request JSON under output/logs/<yy>/<mm>/<dd>/consent/, ask the user for the cluster code; once they approve, run `{python} -m dev_lab.ops.consent grant <request.json>` (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#consent-code-from-the-user (dev-lab)"
+  },
+  {
+    "name": "TASK-AUTHORITY-FROM-THE-HARNESS",
+    "pattern": "-m\\s+dev_lab\\.dev\\.taskauthority\\s+(?:hook|revoke|approve)\\b|-m\\s+dev_lab\\.dev\\.hookdispatch\\b[^\\n;&|]*\\bUserPromptSubmit\\b|(?:>|\\btee\\b|\\bcp\\b|\\bmv\\b|\\bmkdir\\b|\\btouch\\b|Set-Content|Out-File|Add-Content|New-Item|Copy-Item|Move-Item)[^\\n;&|]*[\\\\/]+state[\\\\/]+task-authority(?![^\\s\\\\/\"\\';&|])",
+    "matches": "line",
+    "reason": "TASK-AUTHORITY-FROM-THE-HARNESS: running the user's task-authority hook, approve or revoke, or writing its store, forges that authority.\n{python} -m dev_lab.dev.task request <verb> <slug> \"<goal>\"; the user replies `approve <code>` here. Approving with hooks off and revoking are the user's `!` prompt.\ndetails: docs-src/dev/refusals.md#task-authority-from-the-harness (dev-lab)"
+  },
+  {
+    "name": "USER-FROZEN-FILES",
+    "pattern": "(?:\\d?>(?!&)|\\b(?:tee|sed\\s+[^\\n;&|]*-[a-zA-Z]*i|cp|mv|rm|touch|truncate)\\b|Set-Content|Out-File|Add-Content|Clear-Content|New-Item|Copy-Item|Move-Item|Remove-Item|(?:^|[\\s/\\\\;&|(])(?:python[\\d.]*|py)(?:\\.exe)?(?=\\s)[\\s\\S]*?(?:open\\([^)]*,\\s*(?:mode\\s*=\\s*)?['\\\"](?:[wax]|r\\+)|\\.write_(?:text|bytes)\\(|\\.(?:unlink|rename|replace|touch|rmdir)\\(|\\bos\\.(?:remove|unlink|rename|replace)\\(|\\bshutil\\.))",
+    "matches": "line",
+    "reason": "USER-FROZEN-FILES: a file or directory the user finalized is frozen: its content changes only with their consent.\nOnly the USER approves: `frozen draft <file> --from <path>`, `{python} -m dev_lab.dev.frozen request`, `{python} -m dev_lab.ops.consent grant <request.json>` (it says READY: only then ask for the code), `frozen receipt <credential.json>`, `frozen apply`.\ndetails: docs-src/dev/refusals.md#user-frozen-files (dev-lab)",
+    "asks": "dev_lab.dev.frozen"
+  },
+  {
+    "name": "MACHINE-FILE-IS-RENDERED",
+    "pattern": "(?:>[^\\n;&|]*[\\\\/]+[^\\\\/\\s\"';&|]+\\.toml[\"\\']?(?![^\\s;&|])|\\btee\\b[^\\n;&|]*[\\\\/]+[^\\\\/\\s\"';&|]+\\.toml[\"\\']?(?![^\\s;&|])|\\bsed\\b(?=[^\\n;&|]*\\s-[a-zA-Z]*i)[^\\n;&|]*[\\\\/]+[^\\\\/\\s\"';&|]+\\.toml[\"\\']?(?![^\\s;&|])|(?:Set-Content|Out-File|Add-Content)[^\\n;&|]*[\\\\/]+[^\\\\/\\s\"';&|]+\\.toml[\"\\']?(?![^\\s;&|])|\\b(?:cp|mv|Copy-Item|Move-Item)\\b[^\\n;&|]*[\\\\/]+[^\\\\/\\s\"';&|]+\\.toml[\"\\']?(?![^\\s;&|])\\s*(?:$|[;&|)\\n]))",
+    "matches": "line",
+    "reason": "MACHINE-FILE-IS-RENDERED: the machine file is a render: a hand edit is lost at the next render or changes a fact unrecorded.\nfamily/host key: change family.toml or hosts/<machine>.toml by PR, then `{python} -m dev_lab.dev.devhost render --write`; local key: `{python} -m dev_lab.dev.devhost local set <table>.<key> <value>` (or local unset)\ndetails: docs-src/dev/refusals.md#machine-file-is-rendered (dev-lab)",
+    "asks": "dev_lab.dev.machineguard"
+  },
+  {
+    "name": "COMMIT-HOOKS-RUN",
+    "pattern": "git(?:\\.exe)?(?:\\s+-[Cc]\\s*(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|()]+))*?\\s+-c\\s*[\"\\']?core\\.[Hh]ooks[Pp]ath=|git(?:\\.exe)?(?:\\s+-[Cc]\\s*(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|()]+))*?\\s+commit(?:\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|()]+))*?\\s+(?:--no-verify|-n)(?=\\s|$|[;&|)])",
+    "matches": "command",
+    "reason": "COMMIT-HOOKS-RUN: a skipped commit hook routes around the wall it raised, so its cause is met again by the next commit.\nCommit with the hooks: fix the cause the refusing hook names; a worktree with no venv: {python} -m dev_lab.dev.dep --bootstrap <worktree>.\ndetails: docs-src/dev/refusals.md#commit-hooks-run (dev-lab)"
+  },
+  {
+    "name": "BARE-TEST-INVOCATION",
+    "pattern": "(?:\\S*python[\\w.]*\\s+-m\\s+pytest\\b|pytest\\b)(?![^;&|\\n]*\\s--(?:collect-only|co)\\b)",
+    "matches": "command",
+    "reason": "BARE-TEST-INVOCATION: a hand-written test line has no verdict: its exit code cannot tell a covered run from a dead or truncated one.\nRe-issue through the entry point that produces a verdict: npm test (local measurement; the forge produces the verdict after the push)\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight BARE-TEST-INVOCATION:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#bare-test-invocation (dev-lab)",
+    "needs": "verdict-entry-point",
+    "bypass": "true"
+  },
+  {
+    "name": "FORGE-WRITE-VIA-CLI",
+    "pattern": "(?:\\bgh\\s+(?:issue|pr)\\s+(?:create|comment|close|reopen|edit|review|merge|delete|lock|unlock|transfer|pin|unpin|ready|develop)\\b|\\btea\\s+(?:(?:issues?|i|pulls?|pr)\\s+(?:create|c|new|edit|e|close|reopen|open|merge|m|approve|reject|review|comment|delete)\\b|comment\\b|c\\s))",
+    "matches": "command",
+    "reason": "FORGE-WRITE-VIA-CLI: a forge write through any client but the family door does not record which machine or agent wrote it.\nWrite through the family door: {python} -m dev_lab.dev.forge issue create|comment|close|label, pr create|ready|draft|hold|release|close|edit|continue|retarget, review carry; a verb it lacks is the integrator`s.\ndetails: docs-src/dev/refusals.md#forge-write-via-cli (dev-lab)"
+  },
+  {
+    "name": "FORGE-WRITE-VIA-GH-API",
+    "pattern": "\\bgh\\s+api\\b(?=[^\\n]*\\b(?:issues|pulls)\\b)(?=[^\\n]*(?:\\s(?:-X|--method)[\\s=]*(?:POST|PATCH|PUT|DELETE|Post|Patch|Put|Delete|post|patch|put|delete)\\b|\\s(?:-[fF]|--field|--raw-field|--input)\\b))",
+    "matches": "command",
+    "reason": "FORGE-WRITE-VIA-GH-API: a forge write through any client but the family door does not record which machine or agent wrote it.\nWrite through the family door: {python} -m dev_lab.dev.forge issue create|comment|close|label, pr create|ready|draft|hold|release|close|edit|continue|retarget, review carry; a verb it lacks is the integrator`s.\ndetails: docs-src/dev/refusals.md#forge-write-via-gh-api (dev-lab)",
+    "allow": "\\bgh\\s+api\\b[^\\n]*\\s(?:-X|--method)[\\s=]*(?:GET|get)\\b"
+  },
+  {
+    "name": "FORGE-WRITE-VIA-HTTP",
+    "pattern": "(?=[^\\n]*(?:/api/v1/repos/|api\\.github\\.com/repos/)[^\\s/\\'\"]+/[^\\s/\\'\"]+/(?:issues|pulls)\\b)(?:\\bcurl\\b(?=[^\\n]*(?:\\s(?:-X|--request)[\\s=]*[\\'\"]?(?:POST|PATCH|PUT|DELETE|Post|Patch|Put|Delete|post|patch|put|delete)\\b|\\s(?:-d|--data(?:-raw|-binary|-urlencode)?|--json|-F|--form)\\b))|\\b(?:Invoke-RestMethod|Invoke-WebRequest|irm|iwr)\\b(?=[^\\n]*\\s-Method\\s+[\\'\"]?(?:POST|PATCH|PUT|DELETE|Post|Patch|Put|Delete|post|patch|put|delete)\\b))",
+    "matches": "argument",
+    "reason": "FORGE-WRITE-VIA-HTTP: a forge write through any client but the family door does not record which machine or agent wrote it.\nWrite through the family door: {python} -m dev_lab.dev.forge issue create|comment|close|label, pr create|ready|draft|hold|release|close|edit|continue|retarget, review carry; a verb it lacks is the integrator`s.\ndetails: docs-src/dev/refusals.md#forge-write-via-http (dev-lab)"
+  },
+  {
+    "name": "GIT-COMMIT-AMEND",
+    "pattern": "\\bcommit\\b[^\\n]*\\s--amend\\b",
+    "matches": "argument",
+    "reason": "GIT-COMMIT-AMEND: `--amend` rewrites HEAD, and on a shared lane HEAD may be another agent`s commit.\nLand the correction FORWARD: read HEAD with git log -1 --format=\"%h %an %s\", then commit the fix on top.\ndetails: docs-src/dev/refusals.md#git-commit-amend (dev-lab)"
+  },
+  {
+    "name": "GIT-STASH",
+    "pattern": "\\bgit\\s+stash(?!\\s+(?:list|show)\\b)(?:\\s|$)",
+    "matches": "command",
+    "reason": "GIT-STASH: `refs/stash` is repo-wide, so a stash is popped by whoever pops next -- possibly another agent.\nCommit it on your own lane branch, or take a throwaway checkout: git worktree add --detach .claude/worktrees/<name> <sha>\ndetails: docs-src/dev/refusals.md#git-stash (dev-lab)"
+  },
+  {
+    "name": "ARCHIVE-IS-NO-STORE",
+    "pattern": "\\bgit(?:\\s+(?:-[Cc]\\s+(?:\"[^\"]*\"|'[^']*'|\\S+)|--[\\w-]+(?:=\\S+)?))*\\s+bundle\\s+create\\b",
+    "matches": "command",
+    "reason": "ARCHIVE-IS-NO-STORE: a bundle parks unlanded work where nobody reads it again (ONLY-VERSION-TAGS).\nUnlanded work is merged or discarded (MERGE-OR-DELETE): merge it through a PR, or show the user what dropping it discards and, only on their words, `branchprune discard <branch> --approved \"<their words>\"`; never `git merge -s ours`\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight ARCHIVE-IS-NO-STORE:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#archive-is-no-store (dev-lab)",
+    "bypass": "true"
+  },
+  {
+    "name": "GIT-RESET",
+    "pattern": "\\bgit(?:\\s+-C\\s+\\S+)*\\s+reset(?:\\s|$)",
+    "matches": "command",
+    "reason": "GIT-RESET: `git reset` moves HEAD or the index of a checkout another agent may be committing in.\nUnstage one path with git restore --staged <path>; undo a commit FORWARD with git revert <sha>; start over in a throwaway checkout: git worktree add --detach .claude/worktrees/<name> <sha>\ndetails: docs-src/dev/refusals.md#git-reset (dev-lab)"
+  },
+  {
+    "name": "GIT-STAGE-EVERYTHING",
+    "pattern": "\\bgit(?:\\s+-C\\s+\\S+)*\\s+(?:commit\\b[^\\n\"\\x27]*?\\s(?:-[A-Za-z]*a[A-Za-z]*|--all)(?=\\s|$)|add\\b[^\\n\"\\x27]*?\\s(?:-A|--all|-u|--update|\\.|\\S*/)(?=\\s|$))",
+    "matches": "command",
+    "reason": "GIT-STAGE-EVERYTHING: staging everything in a shared checkout commits whatever another agent left unstaged.\nStage the paths you mean, then check: git add <path> <path>; git diff --cached --stat\ndetails: docs-src/dev/refusals.md#git-stage-everything (dev-lab)"
+  },
+  {
+    "name": "PUSH-FORCE",
+    "pattern": "(?:\"?\\S*python[\\w.]*(?:\\.exe)?\"?\\s+-m\\s+dev_lab\\.dev\\.netverb(?:\\s+--)?\\s+)?(?:(?:\"[^\"]*[/\\\\])?\"?\\S*?\\bgit(?:\\.exe)?\"?(?:\\s+-[Cc]\\s+\\S+)*|(?:sh\\s+)?\\S*with-retry\\.sh)\\s+push\\b[^\\n]*\\s(?:--force\\b|--force-with-lease\\b|-f\\b|\\+\\S)",
+    "matches": "command",
+    "reason": "PUSH-FORCE: rewriting a shared ref invalidates every verdict taken against the old tree; --force-with-lease included.\nLand the change FORWARD: git revert <sha> or a new commit on your own lane, then push without the force flag.\ndetails: docs-src/dev/refusals.md#push-force (dev-lab)"
+  },
+  {
+    "name": "PUSH-REMOTE-DELETE",
+    "pattern": "(?:\"?\\S*python[\\w.]*(?:\\.exe)?\"?\\s+-m\\s+dev_lab\\.dev\\.netverb(?:\\s+--)?\\s+)?(?:(?:\"[^\"]*[/\\\\])?\"?\\S*?\\bgit(?:\\.exe)?\"?(?:\\s+-[Cc]\\s+\\S+)*|(?:sh\\s+)?\\S*with-retry\\.sh)\\s+push\\b[^\\n]*\\s(?:--delete\\b|-d\\b|--prune\\b|--mirror\\b|:\\S)",
+    "matches": "command",
+    "reason": "PUSH-REMOTE-DELETE: a raw remote delete can lose commits held nowhere else.\na branch: `{python} -m dev_lab.dev.branchprune delete <branch>` (LOSSLESS-DELETE; one it refuses is MERGED, or discarded on the user words, never `-s ours`); a tag: `{python} -m dev_lab.dev.branchprune tag <tag>` (a contained one).\ndetails: docs-src/dev/refusals.md#push-remote-delete (dev-lab)"
+  },
+  {
+    "name": "PUSH-NO-VERIFY",
+    "pattern": "(?:\"?\\S*python[\\w.]*(?:\\.exe)?\"?\\s+-m\\s+dev_lab\\.dev\\.netverb(?:\\s+--)?\\s+)?(?:(?:\"[^\"]*[/\\\\])?\"?\\S*?\\bgit(?:\\.exe)?\"?(?:\\s+-[Cc]\\s+\\S+)*|(?:sh\\s+)?\\S*with-retry\\.sh)\\s+push\\b[^\\n]*--no-verify\\b",
+    "matches": "command",
+    "reason": "PUSH-NO-VERIFY: `--no-verify` skips the pre-push hooks (admission, the trunk proof), so the push publishes what no hook checked.\nPush without the flag (no hook runs a test; the forge produces the part after the push), and to check a change first measure what you touched: npm test (local measurement; the forge produces the verdict after the push)\ndetails: docs-src/dev/refusals.md#push-no-verify (dev-lab)",
+    "needs": "verdict-entry-point"
+  },
+  {
+    "name": "NETWORK-VERB",
+    "pattern": "(?:git(?:\\s+-[Cc]\\s+\\S+)*\\s+(?:(?:push|fetch|pull|clone|ls-remote)\\b(?!(?:\\s+(?:--branch|--depth|--filter|--jobs|--origin|--receive-pack|--recurse-submodules-default|--reference|--repo|--separate-git-dir|--server-option|--shallow-exclude|--shallow-since|--upload-pack|-b|-j|-o)\\s+\\S+|\\s+-\\S+)*\\s+[\"\\']?(?:\\.{1,2}(?:[/\\\\]\\S*)?|~?[/\\\\]\\S*|[A-Za-z]:[/\\\\]\\S*|file://\\S*)[\"\\']?(?:\\s|$))|submodule\\s+update\\b)|uv\\b(?![^;&|\\n]*\\s--offline\\b)\\s+(?:sync|lock|add|remove|pip\\s+(?:install|sync|compile)|python\\s+install)\\b)",
+    "matches": "command",
+    "reason": "NETWORK-VERB: one transient forge failure on a network verb reads as \"blocked\"; the wrapper retries, then diagnoses.\nRe-issue through the retry wrapper: {python} -m dev_lab.dev.netverb -- git <push|fetch|pull|clone|ls-remote> <args>\ndetails: docs-src/dev/refusals.md#network-verb (dev-lab)",
+    "allow": "\\bdev_lab\\.dev\\.netverb\\b",
+    "severity": "hint",
+    "needs": "retry-wrapper"
+  },
+  {
+    "name": "ENVIRONMENT-THROUGH-DEP",
+    "pattern": "(?:\\S*python[\\w.]*\\s+-m\\s+dev_lab\\.dev\\.netverb\\b[^;&|\\n]*?\\s--\\s+)?(?:\\S*[/\\\\])?uv(?:\\.[eE][xX][eE])?(?:\\s+-\\S+(?:\\s+[^-\\s]\\S*)?)*?\\s+sync\\b",
+    "matches": "command",
+    "reason": "ENVIRONMENT-THROUGH-DEP: a bare uv sync builds a checkout environment with no declared extras and no published prefix.\nBuild the environment through its door: {python} -m dev_lab.dev.dep --bootstrap <checkout> (a new tree), or {python} -m dev_lab.dev.dep --root <checkout> --sync [--extra X].\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight ENVIRONMENT-THROUGH-DEP:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#environment-through-dep (dev-lab)",
+    "bypass": "true"
+  },
+  {
+    "name": "BOXED-CARGO",
+    "pattern": "(?:\\S*[/\\\\])?cargo(?:\\.[eE][xX][eE])?(?:\\s+\\+\\S+)?\\s+(?:test|build|clippy|bench|run)\\b",
+    "matches": "command",
+    "reason": "BOXED-CARGO: a bare cargo build compiles on every core and memory it finds, outside the box ledger every verify on the machine queues through.\nRun it in the box at its learned cost: {door} -m dev_lab.dev.cargobox -- cargo <command> [args...] (or measure through {python} -m dev_lab.dev.verify -- <paths>); cargo fmt stays open.\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight BOXED-CARGO:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#boxed-cargo (dev-lab)",
+    "bypass": "true"
+  },
+  {
+    "name": "RAW-PROCESS-KILL",
+    "pattern": "(?:\\btaskkill\\b[^\\n]{0,200}?[/-]{1,2}(?:PID|IM|T|F)\\b|\\bStop-Process\\b[^\\n]{0,200}?-(?:Id|Name|InputObject)\\b|\\bkill\\s+(?:-(?:9|TERM|KILL)\\s+)?\\d+)",
+    "matches": "argument",
+    "reason": "RAW-PROCESS-KILL: a raw kill stops only what you named; the orphaned subtree keeps holding the box.\nKill the process TREE by its root pid, children first: {python} -m dev_lab.dev.stoprun --pid <root-pid; --dry-run first>\ndetails: docs-src/dev/refusals.md#raw-process-kill (dev-lab)",
+    "allow": "\\bdev_lab\\.dev\\.stoprun\\b",
+    "needs": "process-tree-killer"
+  },
+  {
+    "name": "WORKTREE-BASE-IS-EXPLICIT",
+    "pattern": "git(?:\\.exe)?(?:\\s+-[Cc]\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s;&|()]+))*\\s+worktree\\s+add\\b",
+    "matches": "command",
+    "reason": "WORKTREE-BASE-IS-EXPLICIT: `git worktree add` with no commit-ish takes the current HEAD, which on a shared checkout is rarely the tree you meant.\nName the commit the tree starts from: git worktree add --detach .claude/worktrees/<name> <sha>\ndetails: docs-src/dev/refusals.md#worktree-base-is-explicit (dev-lab)",
+    "allow": "^(?![\\s\\S]*\\bgit(?:\\.exe)?(?:\\s+-[Cc]\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s;&|()]+))*\\s+worktree\\s+add(?!(?:\\s+(?:-[bB]\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s;&|()]+)|--reason(?:=|\\s+)(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s;&|()]+)|--(?!reason\\b)[\\w-]+|-(?![bB](?:\\s|$))\\w+))*\\s+(?!-)(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s;&|()]+)(?:\\s+(?:-[bB]\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s;&|()]+)|--reason(?:=|\\s+)(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s;&|()]+)|--(?!reason\\b)[\\w-]+|-(?![bB](?:\\s|$))\\w+))*\\s+(?!-)(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s;&|()]+)(?=\\s|$|[;&|)])))",
+    "severity": "hint"
+  },
+  {
+    "name": "FAMILY-REPO-IS-CHECKED-OUT",
+    "pattern": "(?:git(?:\\.exe)?(?:\\s+-[Cc]\\s+\\S+)*\\s+clone|(?:sh|bash)\\s+\\S*retry\\S*\\s+clone)\\b",
+    "matches": "command",
+    "reason": "FAMILY-REPO-IS-CHECKED-OUT: a second clone of a family repo this machine already checks out splits its work between two trees.\nWork in the registered checkout: add a worktree there (git -C <path> worktree add -b pr/<slug> .claude/worktrees/<slug> origin/<branch>). Its path is wrong? {python} -m dev_lab.dev.devhost local set repos.<name> <absolute path>.\ndetails: docs-src/dev/refusals.md#family-repo-is-checked-out (dev-lab)",
+    "when": "declared-repo"
+  },
+  {
+    "name": "WORKTREES-STAY-INSIDE",
+    "pattern": "(?:git(?:\\.exe)?(?:\\s+-[Cc]\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s;&|()]+))*\\s+(?:worktree\\s+(?:add|move)|clone)|(?:sh|bash)\\s+\\S*retry\\S*\\s+clone)\\b",
+    "matches": "command",
+    "reason": "WORKTREES-STAY-INSIDE: a checkout outside its repository is outside every scan, ignore rule and search that repository runs.\nPut it inside: git worktree add --detach .claude/worktrees/<name> <sha>; relocate: git worktree move <tree> .claude/worktrees/<name>. A family repo clones beside its siblings.\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight WORKTREES-STAY-INSIDE:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#worktrees-stay-inside (dev-lab)",
+    "allow": "^(?![\\s\\S]*(?:\\bgit(?:\\.exe)?(?:\\s+-[Cc]\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s;&|()]+))*\\s+(?:worktree\\s+add(?!(?:\\s+(?:-[bB]\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s;&|()]+)|--reason(?:=|\\s+)(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s;&|()]+)|--(?!reason\\b)[\\w-]+|-(?![bB](?:\\s|$))\\w+))*\\s+(?:\"(?![^\"\\n]*\\.\\.)(?:[^\"\\n]*[\\\\/])?\\.claude[\\\\/]+worktrees[\\\\/]+[\\w.-]+[\\\\/]?\"|'(?![^'\\n]*\\.\\.)(?:[^'\\n]*[\\\\/])?\\.claude[\\\\/]+worktrees[\\\\/]+[\\w.-]+[\\\\/]?'|(?![^\\s;&|()]*\\.\\.)(?:[^\\s\"\\';&|()]*[\\\\/])?\\.claude[\\\\/]+worktrees[\\\\/]+[\\w.-]+[\\\\/]?)(?=\\s|$|[;&|)]))|worktree\\s+move(?!(?:\\s+-\\S+)*\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s;&|()]+)\\s+(?:\"(?![^\"\\n]*\\.\\.)(?:[^\"\\n]*[\\\\/])?\\.claude[\\\\/]+worktrees[\\\\/]+[\\w.-]+[\\\\/]?\"|'(?![^'\\n]*\\.\\.)(?:[^'\\n]*[\\\\/])?\\.claude[\\\\/]+worktrees[\\\\/]+[\\w.-]+[\\\\/]?'|(?![^\\s;&|()]*\\.\\.)(?:[^\\s\"\\';&|()]*[\\\\/])?\\.claude[\\\\/]+worktrees[\\\\/]+[\\w.-]+[\\\\/]?)(?=\\s|$|[;&|)]))|clone(?!(?:\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s;&|()]+))*?\\s+(?:\"(?![^\"\\n]*\\.\\.)(?:[^\"\\n]*[\\\\/])?\\.claude[\\\\/]+worktrees[\\\\/]+[\\w.-]+[\\\\/]?\"|'(?![^'\\n]*\\.\\.)(?:[^'\\n]*[\\\\/])?\\.claude[\\\\/]+worktrees[\\\\/]+[\\w.-]+[\\\\/]?'|(?![^\\s;&|()]*\\.\\.)(?:[^\\s\"\\';&|()]*[\\\\/])?\\.claude[\\\\/]+worktrees[\\\\/]+[\\w.-]+[\\\\/]?)\\s*(?=$|[;&|)\\n])))|\\b(?:sh|bash)\\s+\\S*retry\\S*\\s+clone(?!(?:\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s;&|()]+))*?\\s+(?:\"(?![^\"\\n]*\\.\\.)(?:[^\"\\n]*[\\\\/])?\\.claude[\\\\/]+worktrees[\\\\/]+[\\w.-]+[\\\\/]?\"|'(?![^'\\n]*\\.\\.)(?:[^'\\n]*[\\\\/])?\\.claude[\\\\/]+worktrees[\\\\/]+[\\w.-]+[\\\\/]?'|(?![^\\s;&|()]*\\.\\.)(?:[^\\s\"\\';&|()]*[\\\\/])?\\.claude[\\\\/]+worktrees[\\\\/]+[\\w.-]+[\\\\/]?)\\s*(?=$|[;&|)\\n]))))",
+    "admits": [
+      "family-sibling-clone",
+      "bound-worktree-home"
+    ],
+    "bypass": "true"
+  },
+  {
+    "name": "WORKTREE-NAMES-ITS-TASK",
+    "pattern": "git(?:\\.exe)?(?:\\s+-[Cc]\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s;&|()]+))*\\s+worktree\\s+(?:add(?:\\s+(?:-[bB]\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s;&|()]+)|--reason(?:=|\\s+)(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s;&|()]+)|--(?!reason\\b)[\\w-]+|-(?![bB](?:\\s|$))\\w+))*|move(?:\\s+-\\S+)*\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s;&|()]+))\\s+(?:\"(?:[^\"\\n]*[\\\\/])?\\.claude[\\\\/]+worktrees[\\\\/]+(?:[aA][gG][eE][nN][tT]-[0-9a-fA-F]{6,}|(?:[\\w.-]*[-_.])?(?=[0-9a-fA-F]*[0-9])(?=[0-9a-fA-F]*[a-fA-F])[0-9a-fA-F]{6,})[\\\\/]?\"|'(?:[^'\\n]*[\\\\/])?\\.claude[\\\\/]+worktrees[\\\\/]+(?:[aA][gG][eE][nN][tT]-[0-9a-fA-F]{6,}|(?:[\\w.-]*[-_.])?(?=[0-9a-fA-F]*[0-9])(?=[0-9a-fA-F]*[a-fA-F])[0-9a-fA-F]{6,})[\\\\/]?'|(?:[^\\s\"\\';&|()]*[\\\\/])?\\.claude[\\\\/]+worktrees[\\\\/]+(?:[aA][gG][eE][nN][tT]-[0-9a-fA-F]{6,}|(?:[\\w.-]*[-_.])?(?=[0-9a-fA-F]*[0-9])(?=[0-9a-fA-F]*[a-fA-F])[0-9a-fA-F]{6,})[\\\\/]?)(?=\\s|$|[;&|)])",
+    "matches": "command",
+    "reason": "WORKTREE-NAMES-ITS-TASK: a hash-like worktree name says nothing about its task: nobody can tell what the tree is for.\nName it for what it does under its task: git worktree add .claude/worktrees/<task> pr/<task>/integration\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight WORKTREE-NAMES-ITS-TASK:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#worktree-names-its-task (dev-lab)",
+    "bypass": "true"
+  },
+  {
+    "name": "SESSION-WORKTREE-CAP",
+    "pattern": "\\bgit(?:\\.exe)?(?:\\s+-[Cc]\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s;&|()]+))*\\s+worktree\\s+(?:add|remove)\\b",
+    "matches": "command",
+    "reason": "SESSION-WORKTREE-CAP: worktrees past a session's cap fill the disk and the box; removing another live session's worktree destroys its work.\nLand one of your worktrees and remove it: {python} -m dev_lab.dev.worktrees --remove <name>; a tree another live session holds is that session's to remove -- ask it, or wait until it ends.\ndetails: docs-src/dev/refusals.md#session-worktree-cap (dev-lab)",
+    "asks": "dev_lab.dev.sessionworktreeguard"
+  },
+  {
+    "name": "BARE-INTERPRETER",
+    "pattern": "(?:uv(?:\\.exe)?\\s+run\\b|uvx(?:\\.exe)?\\b)",
+    "matches": "command",
+    "reason": "BARE-INTERPRETER: `uv run` or `uvx` runs an interpreter somebody else chose and may sync the checkout environment outside the checked dependency door.\nUse {python}, this worktree's own interpreter (main's is main-only); bootstrap a missing one with {python} -m dev_lab.dev.dep --bootstrap <worktree> (checked doors are agent-allowed, not arbitrary installers or code).\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight BARE-INTERPRETER:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#bare-interpreter (dev-lab)",
+    "bypass": "true"
+  },
+  {
+    "name": "BARE-PYTHON",
+    "pattern": "(?:python(?:3(?:\\.\\d+)?)?|py)(?:\\.exe)?(?![\\w./\\\\-])(?!\\s+-m\\s+pytest\\b)",
+    "matches": "command",
+    "reason": "BARE-PYTHON: a bare python/py runs the interpreter PATH chose, not this checkout's venv.\nUse {python}, this worktree's own interpreter (main's is main-only); bootstrap a missing one with {python} -m dev_lab.dev.dep --bootstrap <worktree> (checked doors are agent-allowed, not arbitrary installers or code).\ndetails: docs-src/dev/refusals.md#bare-python (dev-lab)",
+    "severity": "hint"
+  },
+  {
+    "name": "RECURSIVE-GREP",
+    "pattern": "[ef]?grep(?:\\.exe)?(?:\\s+\\S+)*?\\s+(?:-[a-zA-Z]*[rR][a-zA-Z]*|--(?:dereference-)?recursive)(?=\\s|$)",
+    "matches": "command",
+    "reason": "RECURSIVE-GREP: a recursive grep walks every git-ignored tree (.venv, output, target) and can run for minutes.\nSearch tracked files: git grep -n <pattern> [-- <paths>], or use the built-in Grep tool.\ndetails: docs-src/dev/refusals.md#recursive-grep (dev-lab)",
+    "severity": "hint",
+    "admits": "file-operands"
+  },
+  {
+    "name": "RECURSIVE-DELETE",
+    "pattern": "(?:(?:[cC][mM][dD](?:\\.[eE][xX][eE])?\\s+/[cCkK]\\s+[\"']?|xargs(?:\\s+-\\S+)*\\s+|find\\b[^\\n;&|]*?\\s-exec(?:dir)?\\s+)?(?:[rR][eE][mM][oO][vV][eE]-[iI][tT][eE][mM]|[rR][mM][dD][iI][rR]|[eE][rR][aA][sS][eE]|[rR][mM]|[rR][iI]|[rR][dD]|[dD][eE][lL])(?:\\.exe)?(?=(?:\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|()]+))*?\\s+(?:-[fvidI]*[rR][fvidI]*|--recursive|-[rR](?:[eE](?:[cC](?:[uU](?:[rR](?:[sS][eE]?)?)?)?)?)?|/[sS])(?=\\s|$|:))(?!(?=(?:\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|()]+))*?\\s+(?:(?![^\\s;&|()]*\\.\\.)[\"']?(?:/tmp/|\\$\\{?(?:TEMP|TMP|TMPDIR)\\}?[\\\\/]|%(?:TEMP|TMP)%[\\\\/]|\\$env:(?:TEMP|TMP)[\\\\/]|(?:[^\\s\"';&|()]*[\\\\/])?[aA][pP][pP][dD][aA][tT][aA][\\\\/][lL][oO][cC][aA][lL][\\\\/][tT][eE][mM][pP][\\\\/]|(?:[^\\s\"';&|()]*[\\\\/])?output[\\\\/])[^\\s\"'\\\\/;&|()][^\\s\"';&|()]*[\"']?(?=\\s|$)|(?![^\\s;&|()]*\\.\\.)[\"']?[^\\s\"';&|()]*\\.egg-info[\\\\/]?[\"']?(?=\\s|$)))(?:\\s+(?:(?:-[^\\s\"';&|()]*|/[a-zA-Z])(?=\\s|$)|(?:(?![^\\s;&|()]*\\.\\.)[\"']?(?:/tmp/|\\$\\{?(?:TEMP|TMP|TMPDIR)\\}?[\\\\/]|%(?:TEMP|TMP)%[\\\\/]|\\$env:(?:TEMP|TMP)[\\\\/]|(?:[^\\s\"';&|()]*[\\\\/])?[aA][pP][pP][dD][aA][tT][aA][\\\\/][lL][oO][cC][aA][lL][\\\\/][tT][eE][mM][pP][\\\\/]|(?:[^\\s\"';&|()]*[\\\\/])?output[\\\\/])[^\\s\"'\\\\/;&|()][^\\s\"';&|()]*[\"']?(?=\\s|$)|(?![^\\s;&|()]*\\.\\.)[\"']?[^\\s\"';&|()]*\\.egg-info[\\\\/]?[\"']?(?=\\s|$))))+\\s*[\"']?\\s*$)|git(?:\\.exe)?(?:\\s+-[Cc]\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|()]+))*\\s+worktree\\s+remove\\b|git(?:\\.exe)?(?:\\s+-[Cc]\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|()]+))*\\s+clean\\b(?=[^\\n;&|]*\\s(?:-[a-zA-Z]*[xXd][a-zA-Z]*|--directory)(?=\\s|$|[;&|]))(?![^\\n;&|]*\\s(?:-[a-zA-Z]*n[a-zA-Z]*|--dry-run)(?=\\s|$|[;&|]))|\\S*python[\\w.]*(?:\\.exe)?\\s+-c\\s+[^\\n]*?\\bshutil\\.rmtree\\b|(?:[^;\\n'\"]*;\\s*)*(?:shutil\\.)?rmtree\\s*\\()",
+    "matches": "command",
+    "reason": "RECURSIVE-DELETE: a raw recursive delete judges deletability by hand; on 2026-10-27 one took a MAIN checkout.\n{door} -m dev_lab.dev.scratch discard <NAME> --as <reason>|dev_lab.dev.branchset --apply|--discard <branch> --approved <why>|one tree or detached: dev_lab.dev.worktrees --remove <name>|a clone/dir: dev_lab.dev.cloneremove <path> --approved <why>; never a worktree, else ask the user\ndetails: docs-src/dev/refusals.md#recursive-delete (dev-lab)"
+  },
+  {
+    "name": "REPORTS-LIVE-IN-MEMORY",
+    "pattern": "(?:>>?|\\btee\\b(?:\\s+-a)?|\\bOut-File\\b(?:\\s+-FilePath)?|\\b(?:Set|Add)-Content\\b(?:\\s+-Path)?)\\s*[\"\\']?(?:[^\\s\"\\'<>|;&]*[/\\\\])?output[/\\\\][^\\s\"\\'<>|;&]*\\.md(?=[\"\\'\\s;&|)]|$)",
+    "matches": "argument",
+    "reason": "REPORTS-LIVE-IN-MEMORY: a written report (audit, analysis, design, plan, findings) is not regenerable, and output/ holds only what a program can regenerate.\nNo door: write it with your Write tool as a dated memory entry: .claude/memory/<yyyy>/<mm>/<dd>/<slug>.md with the MEMORY-SHAPE frontmatter (name, description, created). Pipe a body: `... | {door} -m dev_lab.dev.forge <pr create|pr edit N|issue create|comment N> --body-file -`.\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight REPORTS-LIVE-IN-MEMORY:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#reports-live-in-memory (dev-lab)",
+    "bypass": "true"
+  },
+  {
+    "name": "OUTPUT-HOLDS-NO-CODE",
+    "pattern": "(?:>>?|\\btee\\b(?:\\s+-a)?|\\bOut-File\\b(?:\\s+-FilePath)?|\\b(?:Set|Add)-Content\\b(?:\\s+-Path)?|\\b(?:cp|mv|Copy-Item|Move-Item)\\b[^;&|\\n]*?\\s|\\bgit\\s+bundle\\s+create\\b)\\s*[\"\\']?(?:[^\\s\"\\'<>|;&]*[/\\\\])?output[/\\\\][^\\s\"\\'<>|;&]*\\.(?:py|pyi|pyx|ipynb|js|mjs|cjs|ts|tsx|jsx|rs|c|h|cpp|hpp|go|java|m|jl|sh|bash|ps1|psm1|bat|cmd|toml|patch|diff|bundle|whl)(?=[\"\\'\\s;&|)]|$)",
+    "matches": "argument",
+    "reason": "OUTPUT-HOLDS-NO-CODE: output/ holds only what a program regenerates; code, a patch or a bundle there is unlanded work.\nCommit it on its branch and push it; a one-off goes to scratch/; unwanted work is discarded: {python} -m dev_lab.dev.branchset --discard <branch> --approved \"<the user words>\".\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight OUTPUT-HOLDS-NO-CODE:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#output-holds-no-code (dev-lab)",
+    "bypass": "true"
+  },
+  {
+    "name": "NO-BACKUP-COPIES",
+    "pattern": "(?:\\bgit\\s+(?:-C\\s+\\S+\\s+)?(?:worktree\\s+add|clone|archive)\\b[^;&|\\n]*?\\s[\"\\']?(?:[^\\s\"\\'<>|;&]*[/\\\\])?(?:output|scratch)(?=[/\\\\\"\\'\\s]|$)(?:[/\\\\][^\\s\"\\'<>|;&]*)?[\"\\']?)|(?:\\bgit\\s+(?:-C\\s+\\S+\\s+)?bundle\\s+create\\s+[\"\\']?(?:[^\\s\"\\'<>|;&]*[/\\\\])?(?:output|scratch)(?=[/\\\\\"\\'\\s]|$)(?:[/\\\\][^\\s\"\\'<>|;&]*)?[\"\\']?)|(?:\\bgit\\s+(?:-C\\s+\\S+\\s+)?diff\\b[^;&|\\n]*?>\\s*[\"\\']?(?:(?:[^\\s\"\\'<>|;&]*[/\\\\])?scratch[/\\\\]|(?:[^\\s\"\\'<>|;&]*[/\\\\])?output[/\\\\][^\\s\"\\'<>|;&]*\\.(?:patch|diff)\\b))|(?:\\bgit\\s+(?:-C\\s+\\S+\\s+)?format-patch\\b[^;&|\\n]*?(?:-o\\s+|--output-directory[=\\s]+)[\"\\']?(?:[^\\s\"\\'<>|;&]*[/\\\\])?(?:output|scratch)(?=[/\\\\\"\\'\\s]|$)(?:[/\\\\][^\\s\"\\'<>|;&]*)?[\"\\']?)|(?:\\b(?:cp|rsync)\\s+-\\w*[rRa]\\w*\\s[^;&|\\n]*\\s[\"\\']?(?:[^\\s\"\\'<>|;&]*[/\\\\])?(?:output|scratch)(?=[/\\\\\"\\'\\s]|$)(?:[/\\\\][^\\s\"\\'<>|;&]*)?[\"\\']?\\s*(?=$|[;&|)]))|(?:\\bCopy-Item\\b(?=[^;&|\\n]*\\s-Recurse\\b)[^;&|\\n]*\\s(?:-Destination\\s+)?[\"\\']?(?:[^\\s\"\\'<>|;&]*[/\\\\])?(?:output|scratch)(?=[/\\\\\"\\'\\s]|$)(?:[/\\\\][^\\s\"\\'<>|;&]*)?[\"\\']?(?:\\s+-Recurse)?\\s*(?=$|[;&|)]))|(?:\\b(?:robocopy|xcopy)\\s+\\S+\\s+[\"\\']?(?:[^\\s\"\\'<>|;&]*[/\\\\])?(?:output|scratch)(?=[/\\\\\"\\'\\s]|$)(?:[/\\\\][^\\s\"\\'<>|;&]*)?[\"\\']?)|(?:\\b(?:tar\\s+-?\\w*c\\w*f|zip\\s+-\\w*r\\w*|7z\\s+a|Compress-Archive\\b[^;&|\\n]*?-DestinationPath)\\s+[\"\\']?(?:[^\\s\"\\'<>|;&]*[/\\\\])?(?:output|scratch)(?=[/\\\\\"\\'\\s]|$)(?:[/\\\\][^\\s\"\\'<>|;&]*)?[\"\\']?)",
+    "matches": "shell",
+    "reason": "NO-BACKUP-COPIES: output/ and scratch/ never hold a copy or backup of work: a parked tree, bundle, patch or archive is unlanded work nothing merges.\nMERGE-OR-DELETE: commit the work on its branch and land it through a PR, or delete it ({python} -m dev_lab.dev.branchset --discard <branch> --approved \"<the user words>\"); a second tree of this repo is <repo>/.claude/worktrees/<name-for-the-task>.\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight NO-BACKUP-COPIES:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#no-backup-copies (dev-lab)",
+    "bypass": "true"
+  },
+  {
+    "name": "WRITES-STAY-IN-THE-TREE",
+    "pattern": "^(?=[\\s\\S]*(?:>(?!&)|\\b(?:tee|mkdir|touch|cp|mv|copy|move|rsync|install|dd|[nN][eE][wW]-[iI][tT][eE][mM]|[nN][iI]|[oO][uU][tT]-[fF][iI][lL][eE]|[sS][eE][tT]-[cC][oO][nN][tT][eE][nN][tT]|[aA][dD][dD]-[cC][oO][nN][tT][eE][nN][tT]|[cC][oO][pP][yY]-[iI][tT][eE][mM]|[mM][oO][vV][eE]-[iI][tT][eE][mM])\\b))(?=[\\s\\S]*(?:^|[\\s\"'=>])(?:/(?!dev/(?:null|stdout|stderr|tty)(?![\\w/]))|[A-Za-z]:[\\\\/]|~|\\$|%\\w+%|\\.\\.(?:[\\\\/]|$|[\\s\"'])))",
+    "matches": "line",
+    "reason": "WRITES-STAY-IN-THE-TREE: outside every checkout nothing scans, ignores or cleans a file, so it outlives the session.\nNo door: write in the checkout. A program's artifact goes to output/logs/<yy>/<mm>/<dd>/<kind>/, an experiment to scratch/ of this checkout (no job temp dir). Pipe a body: `... | {door} -m dev_lab.dev.forge <pr create|pr edit N|issue create|comment N> --body-file -`.\ndetails: docs-src/dev/refusals.md#writes-stay-in-the-tree (dev-lab)",
+    "asks": "dev_lab.dev.writeroots"
+  },
+  {
+    "name": "HARNESS-OUTPUT-IS-NO-RECORD",
+    "pattern": "(?:[Tt][Ee][Mm][Pp]|tmp)[\\\\/]+claude[\\\\/]+(?:[^\\s\"\\'\\\\/]+[\\\\/]+)+tasks[\\\\/]+[^\\s\"\\'\\\\/]+\\.output(?![\\w.])",
+    "matches": "argument",
+    "reason": "HARNESS-OUTPUT-IS-NO-RECORD: a background command's output in the harness temp dir is outside every checkout and gone with the session.\nNo door: read it now if you must, then tee the command's output into the tree and read it there: <command> 2>&1 | tee output/logs/<yy>/<mm>/<dd>/<action>/<name>.log.\ndetails: docs-src/dev/refusals.md#harness-output-is-no-record (dev-lab)",
+    "severity": "hint"
+  },
+  {
+    "name": "RECORDS-NEVER-LAND-IN-SCRATCH",
+    "pattern": "^(?=[\\s\\S]*(?:>(?!&)|\\btee\\b|\\b(?:Out-File|Set-Content|Add-Content|out-file|set-content|add-content)\\b))(?=[\\s\\S]*(?:^|[\\s\"'=/\\\\])scratch(?:[/\\\\\\s\"';&|)]|$))",
+    "matches": "line",
+    "reason": "RECORDS-NEVER-LAND-IN-SCRATCH: scratch/ is cleared, so a record there (a handoff, note, ruling draft, log, queue or poll state) is lost with it.\nNo door: Pipe a body: `... | {door} -m dev_lab.dev.forge <pr create|pr edit N|issue create|comment N> --body-file -`. A log or record goes to output/logs/<yy>/<mm>/<dd>/<kind>/; knowledge (a handoff, note, ruling draft) to .claude/memory/<yyyy>/<mm>/<dd>/<slug>.md.\ndetails: docs-src/dev/refusals.md#records-never-land-in-scratch (dev-lab)",
+    "asks": "dev_lab.dev.scratchrecords"
+  },
+  {
+    "name": "STATUS-VIA-DOORS",
+    "pattern": "\\bdev_lab\\.dev\\.forge\\s+status\\s+post\\b(?=[^\\n]*\\btests/(?:review(?:-hold)?|security)\\b)",
+    "matches": "argument",
+    "reason": "STATUS-VIA-DOORS: a raw post on tests/review-hold, tests/review or tests/security releases a head with no review or reason behind it.\nUse the door that records why: re-run the forge's review of the head, {python} -m dev_lab.dev.forge review again <pr>; or forge security release <pr> --why \"<reason>\".\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight STATUS-VIA-DOORS:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#status-via-doors (dev-lab)",
+    "bypass": "true"
+  },
+  {
+    "name": "CI-CRON-NEEDS-CONSENT",
+    "pattern": "\\S*python[\\w.]*(?:\\.exe)?\\s+-m\\s+dev_lab\\.dev\\.hpcaccount\\s+(?:ci\\-resume\\-fleet|ci\\-pause\\-fleet|ci\\-resume|ci\\-pause)(?![\\w-])(?![^;&|\\n]*\\s--credential(?:[\\s=]|$))",
+    "matches": "command",
+    "reason": "CI-CRON-NEEDS-CONSENT: pausing or resuming CI rewrites a cluster account's crontab; an agent never does it on its own (user ruling 2026-11-16).\nRead {python} -m dev_lab.dev.hpcaccount drift-fleet; the user runs it or approves a consent plan on the cluster plus its account list: {python} -m dev_lab.ops.consent preflight, then consent grant <request.json> (it says READY: only then ask for the code); then --credential <id>.\ndetails: docs-src/dev/refusals.md#ci-cron-needs-consent (dev-lab)"
+  },
+  {
+    "name": "HPC-THROUGH-THE-DOOR",
+    "pattern": "(?:(?:ssh|scp|sftp|rsync)\\b[^\\n;&|]*?[\\s@][\\w-]*[Ll][Oo][Gg][Ii][Nn][\\w-]*(?:\\.[\\w.-]+)?(?=[\\s:/\"\\x27]|$)|ssh\\b[^\\n]*?\\b(?:sbatch|srun|salloc|scancel)\\b|(?:sbatch|srun|salloc|scancel)\\b)",
+    "matches": "command",
+    "reason": "HPC-THROUGH-THE-DOOR: an agent on an HPC login host or Slurm opens connections nobody budgets; a poll loop took the cluster's ssh down (2026-11-06).\nDoors ({python} -m dev_lab.dev.<door>): TOTP host `sshhold open|run` (READY: only then ask for the code; key-only: none); deploy `hpcaccount <verb>`; verify: push, `forge queue|run show <sha>`; batch `lab_commons.hpc plan|submit|status|gather|retry|run`; clean `lab_commons.hpc clean`.\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight HPC-THROUGH-THE-DOOR:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#hpc-through-the-door (dev-lab)",
+    "bypass": "true"
+  },
+  {
+    "name": "REMOTE-WRITE-THROUGH-A-DOOR",
+    "pattern": "(?:ssh(?:\\s+(?:-[oplJiFLRDwWcmbeEQS]\\s*\\S+|-[46AaCfGgKkMNnqsTtVvXxYy]+))*\\s+\\S+\\s+[\\'\"]?(?:[^\\n\\'\"]*[;&|]\\s*)?(?:sudo|rm|mv|cp|tee|install|mkdir|rmdir|chmod|chown|ln|truncate|dd|kill|pkill|reboot|shutdown|crontab|systemctl\\s+(?:start|stop|restart|reload|enable|disable|daemon-reload|mask|edit)|apt(?:-get)?|dnf|yum|pip3?|uv|git\\s+(?:pull|push|checkout|switch|reset|merge|clone|fetch|clean|stash)|docker\\s+(?:run|rm|stop|start|restart|compose|pull|exec))\\b|ssh(?:\\s+(?:-[oplJiFLRDwWcmbeEQS]\\s*\\S+|-[46AaCfGgKkMNnqsTtVvXxYy]+))*\\s+\\S+\\s+[^\\n]*(?:\\$[\\w{(]|`|\\bdev_lab\\.ops\\b)|(?:scp|rsync)\\b[^\\n;&|]*\\s\\S*[\\w.-]:\\S*\\s*$)",
+    "matches": "command",
+    "reason": "REMOTE-WRITE-THROUGH-A-DOOR: a hand-written write to a remote host leaves no record of which door, host or reason changed it.\ndev_lab.ops (--subject too): {python} -m dev_lab.dev.planrun preflight --plan P --steps S asks hosts; sshhold open --hours H --plan P --digest D (it says READY: only then ask for the code); planrun run. Else opsserver <server> <verb>, hpcaccount. Spell out $VAR; read-only ssh is open.\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight REMOTE-WRITE-THROUGH-A-DOOR:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#remote-write-through-a-door (dev-lab)",
+    "bypass": "true"
+  },
+  {
+    "name": "PYTHON-STDIN",
+    "pattern": "(?:[\"\\'][^\"\\'\\n]*[/\\\\]|[\"\\']|[^\\s\"\\';&|<>]*[/\\\\])?(?:python(?:\\d+(?:\\.\\d+)*)?|py)(?:\\.exe)?[\"\\']?(?:\\s+(?:-[bBdEiIOPqsSuvx]*[XW](?:\\S+|\\s+\\S+)|-[bBdEiIOPqsSuvx]+|-[23](?:\\.\\d+)*(?:-(?:32|64))?))*(?:\\s+-(?=\\s|$|[<>])|\\s*(?=<))",
+    "matches": "shell",
+    "reason": "PYTHON-STDIN: python reading its program from stdin (`-`, or no script) hangs when the harness hands it an empty or unterminated stdin.\nWrite the script to a file under scratch/ and run it as a file argument: {python} scratch/<name>.py [args]; for one line use {python} -c \"<code>\"; then {python} -m dev_lab.dev.scratch discard scratch/<name>.py --as spent-helper.\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight PYTHON-STDIN:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#python-stdin (dev-lab)",
+    "bypass": "true"
+  },
+  {
+    "name": "MAIN-CHECKOUT-STAYS-ON-INTEGRATION",
+    "pattern": "(?:\"?\\S*python[\\w.]*(?:\\.exe)?\"?\\s+-m\\s+dev_lab\\.dev\\.netverb(?:\\s+--)?\\s+)?(?:(?:\"[^\"]*[/\\\\])?\"?\\S*?\\bgit(?:\\.exe)?\"?(?:\\s+-[Cc]\\s*(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|()]+))*)\\s+(?:switch|checkout|merge|pull|reset|commit|cherry-pick|revert|am|rebase)(?=\\s|$|[;&|)])",
+    "matches": "command",
+    "reason": "MAIN-CHECKOUT-STAYS-ON-INTEGRATION: leaving or committing on the main checkout moves the integration tree under every session and forks it from origin.\nWork in a task worktree: git worktree add -b pr/<task>/<feature> .claude/worktrees/<feature> origin/<integration>; the main checkout moves only by git pull --ff-only.\ndetails: docs-src/dev/refusals.md#main-checkout-stays-on-integration (dev-lab)",
+    "asks": "dev_lab.dev.mainstays"
+  },
+  {
+    "name": "HOOKS-ARE-WIRED",
+    "pattern": "(?:\"?\\S*python[\\w.]*(?:\\.exe)?\"?\\s+-m\\s+dev_lab\\.dev\\.netverb(?:\\s+--)?\\s+)?(?:(?:\"[^\"]*[/\\\\])?\"?\\S*?\\bgit(?:\\.exe)?\"?(?:\\s+-[Cc]\\s*(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|()]+))*)\\s+(?:commit|merge|push|cherry-pick|rebase)(?=\\s|$|[;&|)])",
+    "matches": "command",
+    "reason": "HOOKS-ARE-WIRED: its declared git hook stages are not live, so this verb would run none of the family checks.\n{python} -m dev_lab.dev.hook_install --repo <tree> --install (any interpreter that imports dev_lab; it builds no environment).\ndetails: docs-src/dev/refusals.md#hooks-are-wired (dev-lab)",
+    "asks": "dev_lab.dev.hook_install"
+  }
+]
