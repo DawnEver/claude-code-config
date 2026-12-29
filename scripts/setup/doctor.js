@@ -41,7 +41,7 @@ import { SYNC_PAYLOAD_FILES } from '../shared/sync-dir.mjs';
 import { hooksDrift } from './settings-hooks.mjs';
 import { readMachineName, MACHINE_PATH, MACHINE_FIX_CMD } from '../shared/machine.mjs';
 import { readBridgeConfig, bridgeSourceRevision } from '../bridge/context.mjs';
-import { RUNTIME_FILE, BRIDGE_RUNTIME_DIR, SPOOL_NAMES } from '../bridge/runtime-paths.mjs';
+import { RUNTIME_CHECKOUT_DIR, RUNTIME_FILE, BRIDGE_RUNTIME_DIR, SPOOL_NAMES } from '../bridge/runtime-paths.mjs';
 import { countWaiting, keptBacklogs, queueBacklog, waitingSessions } from '../hooks/bridge-spool.mjs';
 import { acquireOwnerLock, ownerLockLive } from '../shared/owner-lock.mjs';
 import {
@@ -50,7 +50,6 @@ import {
 } from './setup.js';
 import { accountFile } from '../shared/seats.mjs';
 import { channelServerPath, channelServerState } from '../shared/channel-server.mjs';
-import { RUNTIME_CHECKOUT_DIR } from '../bridge/runtime-paths.mjs';
 
 const HOME = os.homedir();
 
@@ -638,7 +637,7 @@ export function checkDashboardHost({ sharedPath = path.join(HOME, '.claude', 'cl
 }
 
 /** Compare only a live daemon's startup fingerprint; never restart or rewrite it. */
-export function checkBridgeRevision({ runtimeFile = RUNTIME_FILE, repoRoot = RUNTIME_CHECKOUT_DIR,
+export function checkBridgeRevision({ runtimeFile = RUNTIME_FILE, repoRoot = sourceDir,
   isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } },
   revision = bridgeSourceRevision } = {}) {
   let runtime;
@@ -647,7 +646,12 @@ export function checkBridgeRevision({ runtimeFile = RUNTIME_FILE, repoRoot = RUN
   const fix = 'the daemon replaces itself within a minute of a change (docs/bridge.md); this check never restarts it';
   if (!runtime.sourceRevision) return [finding('WARN', 'bridge-revision', 'live bridge source revision is unknown (started before revision reporting)', fix)];
   try {
-    if (runtime.sourceRevision === revision(repoRoot)) return [];
+    const detached = path.join(path.dirname(runtimeFile), path.basename(RUNTIME_CHECKOUT_DIR));
+    // For an untagged receipt prefer the detached service, then control. Never follow a path from the receipt.
+    const { sourceKind = fs.existsSync(detached) ? 'runtime' : 'control' } = runtime;
+    if (sourceKind !== 'runtime' && sourceKind !== 'control') return [finding('WARN', 'bridge-revision',
+      'unknown bridge startup source kind', 'check the bridge installation before any approved restart')];
+    if (runtime.sourceRevision === revision(sourceKind === 'runtime' ? detached : repoRoot)) return [];
     return [finding('WARN', 'bridge-revision', 'live bridge source differs from current installed source; disk edits are not active', fix)];
   } catch {
     return [finding('WARN', 'bridge-revision', 'cannot compare live bridge source with installed source', 'check bridge source readability before any approved restart')];
@@ -661,7 +665,8 @@ export function checkBridgeRevision({ runtimeFile = RUNTIME_FILE, repoRoot = RUN
 // channel never registered, are FAILs (SessionStart reports those); a backlog the daemon has not
 // taken for a while, and a kept file of calls nobody queued, are WARNs.
 const SPOOL_STALL_MS = 15 * 60000;
-const QUEUE_DOOR = 'node ~/.claude/scripts/hooks/bridge-hook.js --queue-backlog';
+const QUEUE_DOOR = 'Count only with `node ~/.claude/scripts/hooks/bridge-hook.js --queue-backlog "<file>" --dry-run`. '
+  + 'Replay only with approval and every original session reconnected; a PID can be reused (docs/bridge.md § The spool).';
 
 /** Held, long-waiting and set-aside mirror calls in the bridge spool of `dir`. */
 export function checkBridgeSpool({ dir = BRIDGE_RUNTIME_DIR, now = Date.now() } = {}) {
@@ -673,7 +678,7 @@ export function checkBridgeSpool({ dir = BRIDGE_RUNTIME_DIR, now = Date.now() } 
   if (held) {
     const n = held.queued + held.activity + held.damaged;
     out.push(finding('FAIL', 'bridge-spool-held', `${calls(n)} the bridge could not deliver ${n === 1 ? 'is' : 'are'} kept in ${heldFile}; never reached Telegram`,
-      `the daemon refused them, or their session ended before any channel took them; \`${QUEUE_DOOR} ${heldFile}\` queues their prompts and answers again (they arrive once their session is resumed), and sets the file aside (docs/bridge.md § The spool)`));
+      `The daemon refused them, or their session ended before any channel took them. ${QUEUE_DOOR}`));
   }
   const waiting = waitingSessions({ root: dir }).filter((w) => now - w.since > SPOOL_STALL_MS);
   for (const [unrouted, level, id, what, fix] of [
@@ -690,7 +695,7 @@ export function checkBridgeSpool({ dir = BRIDGE_RUNTIME_DIR, now = Date.now() } 
   for (const file of keptBacklogs({ root: dir })) {
     const { queued } = count(file);
     if (queued) out.push(finding('WARN', 'bridge-spool-backlog', `${file} holds ${calls(queued)} never sent to Telegram (activity not counted)`,
-      `\`${QUEUE_DOOR} ${file}\` queues them (--dry-run only counts); delete the file if they are not wanted (docs/bridge.md § The spool)`));
+      QUEUE_DOOR));
   }
   return out;
 }
@@ -809,6 +814,7 @@ export function runChecks({ syncDir = getSyncDir(), repoRoot = sourceDir, home =
   let settings = null;
   try { settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8')); } catch { /* reported by checkPayloadShape */ }
   const markersFile = path.join(home, '.claude', 'private-markers');
+  const bridgeDir = path.join(home, '.claude', 'bridge');
   const contentChecks = () => {
     const files = trackedFiles(repoRoot);
     return [
@@ -838,8 +844,8 @@ export function runChecks({ syncDir = getSyncDir(), repoRoot = sourceDir, home =
       repos: home === HOME ? readMachineRepos().repos : null }),
     ...content,
     ...checkMachineName(path.join(home, '.claude', 'machine.json')),
-    ...checkBridgeRevision({ runtimeFile: path.join(home, '.claude', 'bridge', 'runtime.json'), repoRoot }),
-    ...checkBridgeSpool({ dir: path.join(home, '.claude', 'bridge') }),
+    ...checkBridgeRevision({ runtimeFile: path.join(bridgeDir, path.basename(RUNTIME_FILE)), repoRoot }),
+    ...checkBridgeSpool({ dir: bridgeDir }),
     ...checkBridgeHost({ sharedPath: path.join(home, '.claude', 'claude_env_settings.json'),
       localPath: path.join(home, '.claude', 'claude_env_settings.local.json') }),
     ...checkDashboardHost({ sharedPath: path.join(home, '.claude', 'claude_env_settings.json'),

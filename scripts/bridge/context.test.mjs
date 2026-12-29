@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { readBridgeConfig, bridgeAllowlist, repoNameFromUrl, gitContext, bridgeSourceRevision, bridgeConfigRevision } from './context.mjs';
+import { readBridgeConfig, bridgeAllowlist, repoNameFromUrl, gitContext, bridgeSourceRevision, bridgeStartupSource, bridgeConfigRevision } from './context.mjs';
 import { tempDir } from '../shared/temp-dir.mjs';
 
 test('bridgeSourceRevision follows source edits, ignores tests and config, and exposes only a digest', () => {
@@ -15,6 +15,9 @@ test('bridgeSourceRevision follows source edits, ignores tests and config, and e
     fs.writeFileSync(path.join(root, 'scripts', 'shared', 'config.mjs'), 'export const config = {};');
     const initial = bridgeSourceRevision(root);
     assert.match(initial, /^[a-f0-9]{64}$/);
+    assert.deepEqual(bridgeStartupSource(root, root), { sourceKind: 'runtime', sourceRevision: initial });
+    assert.deepEqual(bridgeStartupSource(root, tempDir()), { sourceKind: 'control', sourceRevision: initial });
+    assert.deepEqual(bridgeStartupSource(root, path.join(root, 'absent')), { sourceKind: 'control', sourceRevision: initial });
     fs.writeFileSync(path.join(root, 'scripts', 'bridge', 'daemon.test.mjs'), 'test only');
     fs.writeFileSync(path.join(root, 'secret.json'), 'secret');
     assert.equal(bridgeSourceRevision(root), initial);

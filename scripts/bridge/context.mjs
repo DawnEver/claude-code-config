@@ -13,6 +13,7 @@ import { execFileSync } from '../shared/child-process.mjs';
 import { forgeSources } from './forges.mjs';
 import { hpcConfig } from './hpc.mjs';
 import { landingConfig } from './landing.mjs';
+import { RUNTIME_CHECKOUT_DIR } from './runtime-paths.mjs';
 import { repoKey } from '../shared/repo-key.mjs';
 import { readMergedEnvSettings, ENV_SETTINGS_PATH, LOCAL_ENV_SETTINGS_PATH } from '../shared/config.mjs';
 import { CONFIG_KEYS, parseConfigChange } from '../shared/dashboard-schema.mjs';
@@ -28,8 +29,16 @@ export function bridgeConfigRevision(config = readBridgeConfig(), allowedUserIds
   return createHash('sha256').update(JSON.stringify({ config, allowedUserIds })).digest('hex');
 }
 
+const SOURCE_ROOT = fileURLToPath(new URL('../../', import.meta.url));
+
+/** The service uses the detached runtime; ensure.mjs can start its own checkout instead. Never persist a path. */
+export function bridgeStartupSource(repoRoot = SOURCE_ROOT, runtimeRoot = RUNTIME_CHECKOUT_DIR) {
+  const detached = fs.existsSync(runtimeRoot) && path.relative(fs.realpathSync(repoRoot), fs.realpathSync(runtimeRoot)) === '';
+  return { sourceKind: detached ? 'runtime' : 'control', sourceRevision: bridgeSourceRevision(repoRoot) };
+}
+
 /** Source-only daemon fingerprint; not config, host binary or channel process identity. */
-export function bridgeSourceRevision(repoRoot = fileURLToPath(new URL('../../', import.meta.url))) {
+export function bridgeSourceRevision(repoRoot = SOURCE_ROOT) {
   const hash = createHash('sha256');
   for (const dir of ['scripts/bridge', 'scripts/shared']) {
     for (const name of fs.readdirSync(path.join(repoRoot, dir)).filter((n) => n.endsWith('.mjs') && !n.endsWith('.test.mjs')).sort()) {

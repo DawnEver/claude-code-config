@@ -187,7 +187,9 @@ test('scanner: a transcript that grows is read on, never whole again; one gone q
   fs.mkdirSync(root, { recursive: true });
   const file = path.join(root, 'S1.jsonl');
   fs.writeFileSync(file, jsonl([prompt('p1', 0, { message: { role: 'user', content: 'x'.repeat(3_000_000) } }), call('m1', 10)]));
+  // Count transcript I/O, not the host's provider catalogue reads on every collect.
   const make = () => new UsageScanner({ cursorFile: path.join(dir, 'c.json'), project: () => null,
+    isLocalModel: () => false, providers: () => 'anthropic',
     sources: () => [{ agent: 'claude', root: path.join(dir, 'projects'), depth: 3, seat: null, account: () => null }] });
   const s = make();
   assert.ok(await bytesRead(async () => (await s.collect()).commit()) > 3_000_000, 'PLANTED CONTROL: the first round reads the file');
