@@ -110,8 +110,9 @@ export function parseBranchStatus(out) {
 /** Pull-mode notice for one repo, or null when there is nothing worth saying. */
 export function formatPull(result, label = 'cc-config') {
   if (!result) return null;                       // already current, or skipped
-  const { pulled, note } = result;
+  const { pulled, note, aside } = result;
   if (note) return `[${label}] not updated: ${note}`;
+  if (pulled > 0 && aside) return `[${label}] fast-forwarded ${pulled} commit(s) from upstream; ${aside}`;
   if (pulled > 0 && result.repairError) return `[${label}] fast-forwarded ${pulled} commit(s), but setup repair failed: ${result.repairError}`;
   if (pulled > 0) return `[${label}] fast-forwarded ${pulled} commit(s) from upstream`;
   return null;
@@ -164,6 +165,29 @@ export function formatMergeFailure(err) {
 
 // ── modes ──
 
+/** Where a file that stood in an update's way is kept, never deleted. */
+export const asideRoot = () => path.join(os.homedir(), '.claude', 'set-aside');
+
+/**
+ * Move aside each untracked file of `repo` that `range` brings as a tracked one: git refuses the whole update for
+ * one of them, and a generated file later committed upstream held a host three days behind (2026-12-30).
+ * @returns {string|null} what was moved and where, or null when nothing stood in the way.
+ */
+export function setAside(repo, range, root = asideRoot()) {
+  const list = (args) => (git(args, { cwd: repo, allowFail: true }) || '').split('\0').filter(Boolean);
+  const untracked = new Set(list(['ls-files', '--others', '--exclude-standard', '-z']));
+  const inTheWay = list(['diff', '--name-only', '--diff-filter=A', '-z', range]).filter((f) => untracked.has(f));
+  if (!inTheWay.length) return null;
+  const kept = path.join(root, new Date().toISOString().replace(/[:.]/g, '-'));
+  for (const file of inTheWay) {
+    const to = path.join(kept, file);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.copyFileSync(path.join(repo, file), to);
+    fs.rmSync(path.join(repo, file));
+  }
+  return `${inTheWay.length} untracked file(s) the update brings are kept in ${kept}`;
+}
+
 /**
  * Fast-forward `repo` onto its upstream, or say why not. `beforeMerge(range)` may return a result
  * to report instead of merging. `afterPull(range)` runs only when the
@@ -212,7 +236,9 @@ export async function pullRepo(repo, { beforeMerge = null, afterPull = null, fet
   const instead = beforeMerge?.(`${head}..${up}`);
   if (instead) return instead;
 
+  let aside = null;
   try {
+    aside = setAside(repo, `${head}..${up}`);
     g(['merge', '--ff-only', up], { timeout: MERGE_TIMEOUT_MS });
   } catch (err) {
     return { pulled: 0, note: formatMergeFailure(err) };
@@ -220,7 +246,7 @@ export async function pullRepo(repo, { beforeMerge = null, afterPull = null, fet
 
   let repairError = null;
   try { repairError = (await afterPull?.(`${head}..${up}`)) || null; } catch (err) { repairError = err?.message || String(err); }
-  return { pulled: behind, repairError };
+  return { pulled: behind, repairError, ...(aside ? { aside } : {}) };
 }
 
 // A pull replaces inodes, which breaks the hard link claude-hud requires
@@ -247,6 +273,10 @@ async function refreshCache() {
 export const depsChanged = (repo, range) =>
   Boolean(git(['diff', '--name-only', range, '--', 'pyproject.toml', 'uv.lock'], { cwd: repo, allowFail: true }));
 
+/** Whether `range` changes what only setup puts in place: the bridge's runtime checkout, or setup itself. */
+export const setupChanged = (repo, range) =>
+  Boolean(git(['diff', '--name-only', range, '--', 'scripts/bridge', 'scripts/setup'], { cwd: repo, allowFail: true }));
+
 // The detached dependency update's record: {pid, at} while it runs, {error, at} when it failed;
 // absent once it succeeded. The next launch reports a failure and retries it.
 export const venvStateFile = () => path.join(os.homedir(), '.claude', 'own-env-update.json');
@@ -259,13 +289,25 @@ async function bootstrapEnv({ root }) {
   return (await import('../setup/own-env.mjs')).buildOwnEnv({ root });
 }
 
+/** Run the updated tree's setup: the bridge moves to it, the shared settings follow. An error string, or null. */
+async function runSetup({ root }) {
+  try {
+    execFileSync(process.execPath, [path.join(root, 'scripts', 'setup', 'setup.js')],
+      { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: STALE_RUN_MS });
+    return null;
+  } catch (err) {
+    const why = String(err.stdout || '').split('\n').find((l) => l.startsWith('ERR')) || err.message;
+    return `setup failed: ${why.trim()} — run: node scripts/setup/setup.js`;
+  }
+}
+
 /**
  * A dependency-changing update in one detached run: the tree moves, then the bootstrap door
  * (`dev_lab.dev.dep --bootstrap`) builds a fresh env beside the live one and repoints .venv -- never an
  * in-place `uv sync`, which on Windows cannot remove a live .venv and leaves it half-removed (os error 5).
- * A process still running from the old env keeps it. Then the provider cache.
+ * A process still running from the old env keeps it. Then the provider cache, then the new tree's setup.
  */
-export async function updateOwnDeps(repo, { build = bootstrapEnv, refresh = refreshCache } = {}) {
+export async function updateOwnDeps(repo, { build = bootstrapEnv, refresh = refreshCache, setup = runSetup } = {}) {
   writeState({ pid: process.pid, at: Date.now() });
   const pulled = await pullRepo(repo, { afterPull: relink });
   // A retry may find the tree already moved (the build failed after the merge): build regardless.
@@ -276,6 +318,7 @@ export async function updateOwnDeps(repo, { build = bootstrapEnv, refresh = refr
   }
   // The cache is refreshed only against a built env.
   error ||= await refresh();
+  error ||= await setup({ root: repo });
   if (error) writeState({ error, at: Date.now() }); else fs.rmSync(venvStateFile(), { force: true });
   return error;
 }
@@ -294,7 +337,8 @@ export async function runPull(fetched = null, { repo = REPO, background = detach
   if (state?.error) return handOff(`last dependency update failed: ${state.error}`);
   return pullRepo(repo, {
     fetched,
-    beforeMerge: (range) => (depsChanged(repo, range) ? handOff('the update changes its dependencies') : null),
+    beforeMerge: (range) => (depsChanged(repo, range) ? handOff('the update changes its dependencies')
+      : setupChanged(repo, range) ? handOff('the update changes what setup installs') : null),
     afterPull: relink,
   });
 }
@@ -378,13 +422,18 @@ export const backgroundLog = () => path.join(os.tmpdir(), 'cc-config-sync-hook.j
  * The session never waits on the fetch; the pulled tree serves the NEXT session.
  */
 export function startBackgroundPull({ log = backgroundLog(), run = spawn, env = process.env } = {}) {
+  let last = '';
+  try {
+    const { note } = JSON.parse(fs.readFileSync(log, 'utf8')).ccConfigSync ?? {};
+    if (note && !note.includes('in the background')) last = `; the last one did not update: ${note}`;
+  } catch { /* no earlier result */ }
   try {
     const out = fs.openSync(log, 'w');
     const child = run(process.execPath, [fileURLToPath(import.meta.url), '--pull'],
       { detached: true, stdio: ['ignore', out, out], windowsHide: true, env });
     child.unref();
     fs.closeSync(out);
-    return `cc-config sync started in the background (result: ${log})`;
+    return `cc-config sync started in the background (result: ${log})${last}`;
   } catch (err) { return `cc-config background sync did not start: ${err.message}`; }
 }
 

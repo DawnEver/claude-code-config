@@ -20,7 +20,7 @@ test('a stale runtime moves to the checkout HEAD, then the service reinstalls', 
   const order = [];
   const ok = installBridge({ checkout: '/co', runtime: '/rt', git, exists, buildEnv: okEnv, reinstall: () => { order.push(calls.length); return true; } });
   assert.deepEqual(ok, { ok: true });
-  assert.ok(calls.includes('-C /rt checkout --detach bbb'));
+  assert.ok(calls.includes('-C /rt checkout --force --detach bbb'));
   assert.equal(order[0], calls.length, 'the reinstall follows the move');
 });
 
@@ -41,7 +41,7 @@ test('a missing runtime is added as a detached worktree of the checkout before t
 test('a failed move skips the reinstall: the runtime never moves without one, nor a reinstall run stale code', () => {
   const git = (args) => (args[2] === 'rev-parse' ? { status: 0, stdout: args[1] === '/co' ? 'b' : 'a' } : { status: 1, stdout: '' });
   let reinstalled = 0;
-  assert.match(installBridge({ checkout: '/co', runtime: '/rt', git, exists: () => true, buildEnv: okEnv, reinstall: () => ++reinstalled }).error, /checkout --detach b failed/);
+  assert.match(installBridge({ checkout: '/co', runtime: '/rt', git, exists: () => true, buildEnv: okEnv, reinstall: () => ++reinstalled }).error, /checkout --force --detach b failed/);
   assert.equal(reinstalled, 0);
 });
 

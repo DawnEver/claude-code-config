@@ -32,7 +32,8 @@ export function placeRuntime({ checkout, runtime, git = runGit, exists = fs.exis
 }
 
 /**
- * Bring the runtime worktree to the checkout's HEAD, build its own environment, then reinstall the service.
+ * Bring the runtime worktree to the checkout's HEAD (forced: no one works in it, and a stray untracked file held it
+ * three weeks behind), build its own environment, then reinstall the service.
  * `buildEnv(runtime)` builds <runtime>/.venv from the worktree's lock ({ok: true} | {error}).
  * @returns {{ok: true} | {error: string}} the error names the step that failed; nothing after it runs.
  */
@@ -42,8 +43,8 @@ export function installBridge({ checkout, runtime, reinstall, buildEnv, git = ru
   } else {
     const sha = head(git, checkout);
     if (!sha) return { error: `${checkout} has no HEAD` };
-    if (head(git, runtime) !== sha && git(['-C', runtime, 'checkout', '--detach', sha]).status !== 0) {
-      return { error: `git -C ${runtime} checkout --detach ${sha} failed` };
+    if (head(git, runtime) !== sha && git(['-C', runtime, 'checkout', '--force', '--detach', sha]).status !== 0) {
+      return { error: `git -C ${runtime} checkout --force --detach ${sha} failed` };
     }
   }
   const env = buildEnv(runtime);
