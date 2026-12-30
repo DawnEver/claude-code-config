@@ -6,7 +6,7 @@ import { createChannelServer } from './channel.mjs';
 import { tempDir } from '../../scripts/shared/temp-dir.mjs';
 import { handOver, messageOf, readSpoolDir } from './mailpost.mjs';
 
-const ROW = { to: 'G', body: 'one\ntwo', sender: 'WSa', harness: 'claude', reply_to: '' };
+const ROW = { to: 'G', body: 'one\ntwo', sender: 'WSa', harness: 'claude', reply_to: '', session: '' };
 const spool = () => tempDir('mailpost-');
 /** The hearer's half as dev_lab.dev.mailpost keeps it: take by rename, answer whole. */
 const hearer = (t, dir, answer) => {
@@ -60,6 +60,7 @@ test('a refusal and an unreachable server are said apart', async (t) => {
 
 test('mail_send names its sender and checks its words', () => {
   assert.deepEqual(messageOf({ to: ' G ', body: 'x', from: 'WSa', reply_to: 'c850' }), { ...ROW, body: 'x', reply_to: 'c850' });
+  assert.equal(messageOf({ to: 'G', body: 'x', from: 'WSa' }, 's-1').session, 's-1');
   for (const bad of [{}, { to: 'G', body: 'x' }, { to: 'G', body: '', from: 'a' }, { to: 'G', body: 'x', from: 'a', reply_to: 'the last' }]) {
     assert.throws(() => messageOf(bad));
   }

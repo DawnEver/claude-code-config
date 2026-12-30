@@ -106,9 +106,10 @@ export class DaemonLink {
 /**
  * `declared()` is the machine's channel declaration, read when a message arrives (it is learned after start);
  * `relay()` is dev-lab's consent relay directory (null until known): a declared six-digit message goes there.
- * `mail()` is dev-lab's mailpost spool ({dir, why}): `mail_send` hands a message to another seat over there.
+ * `mail()` is dev-lab's mailpost spool ({dir, why}): `mail_send` hands a message to another seat over there, with
+ * `session()`, so the hearer knows which seat this session is.
  */
-export function createChannelServer({ write, link, declared = () => ({}), relay = () => null, mail = () => ({ dir: null, why: 'the start probes have not answered yet' }) }) {
+export function createChannelServer({ write, link, declared = () => ({}), relay = () => null, session = () => '', mail = () => ({ dir: null, why: 'the start probes have not answered yet' }) }) {
   const approvals = new Map();
   const notify = (method, params) => write({ jsonrpc: '2.0', method, params });
   async function onMessage(m) {
@@ -120,7 +121,7 @@ export function createChannelServer({ write, link, declared = () => ({}), relay 
         if (name === 'mail_send') {
           try {
             const { dir, why } = mail();
-            const row = messageOf(m.params.arguments);
+            const row = messageOf(m.params.arguments, session());
             if (!dir) throw new Error(why);
             const id = await handOver(dir, row);
             return respond({ content: [{ type: 'text', text: `sent c${id} to ${row.to}` }] });
@@ -266,7 +267,8 @@ export function startChannel({ write, session, probe, watch = watchWaiting, rere
     onDisconnect: () => server.disconnected(),
     log,
   });
-  server = createChannelServer({ write, link, declared: () => declared, relay: () => relayDir, mail: () => spool });
+  server = createChannelServer({ write, link, declared: () => declared, relay: () => relayDir, mail: () => spool,
+    session: () => (session.nested ? '' : session.sessionId) });
   const ready = Promise.resolve().then(probe).then(({ declaration, table, tableError, relay, mail }) => {
     // Resolved once when the door answers: a declaration edited later takes effect for the next session.
     adopt(declaration);
