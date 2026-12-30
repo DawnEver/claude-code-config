@@ -50,6 +50,15 @@ const TOOLS = [{
     kind: { type: 'string', enum: ['photo', 'document'], default: 'document' },
     caption: { type: 'string', description: 'Optional plain-text caption' },
   }, required: ['path'], additionalProperties: false },
+}, {
+  name: 'mail_send',
+  description: 'Send a message to another seat or session of this family, on any machine, over the dev-lab mail server; answers its id. For what one seat says to another. The recipient reads it as mail from the seat named in `from`, never as the user. Do not send secrets.',
+  inputSchema: { type: 'object', properties: {
+    to: { type: 'string', description: 'The addressee: a seat of the task ledger (e.g. G-1) or a session id' },
+    body: { type: 'string', description: 'The whole message; its first line says what it is about' },
+    from: { type: 'string', description: 'The seat this session speaks for' },
+    reply_to: { type: 'string', description: 'The id of the message this answers, e.g. c850' },
+  }, required: ['to', 'body', 'from'], additionalProperties: false },
 }];
 
 /** The MCP protocol state the front answers itself (undefined: the message is the worker's). */

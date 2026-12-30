@@ -42,14 +42,14 @@ function rig({ source = workerSource('v1'), pollMs = 60000, registryDir } = {}) 
   return { dir, workerFile, out, front, call, logs };
 }
 
-test('initialize declares channel + permission capabilities and instructions; tools/list names both tools', () => {
+test('initialize declares channel + permission capabilities and instructions; tools/list names the tools', () => {
   const r = protocolAnswer({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
   assert.deepEqual(r.capabilities.experimental, { 'claude/channel': {}, 'claude/channel/permission': {} });
   assert.deepEqual(r.capabilities.tools, {});
   assert.match(r.instructions, /reply tool/);
   assert.match(r.instructions, /mirrored automatically/);
   assert.match(r.instructions, /channel-fronts\.mjs restart --session/);
-  assert.deepEqual(protocolAnswer({ method: 'tools/list' }).tools.map((t) => t.name), ['reply', 'send_attachment']);
+  assert.deepEqual(protocolAnswer({ method: 'tools/list' }).tools.map((t) => t.name), ['reply', 'send_attachment', 'mail_send']);
   assert.equal(protocolAnswer({ method: 'tools/call' }), undefined, 'a tool call is the worker\'s');
 });
 

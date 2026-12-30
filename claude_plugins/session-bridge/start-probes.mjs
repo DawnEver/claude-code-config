@@ -5,6 +5,7 @@ import { Worker, isMainThread, parentPort, workerData } from 'worker_threads';
 import { readChannelDeclaration } from '../../scripts/shared/channel-declaration.mjs';
 import { readProcessTable } from '../../scripts/shared/process-tree.mjs';
 import { readRelayDir } from './consent-relay.mjs';
+import { readSpoolDir } from './mailpost.mjs';
 
 const onThread = (data, pick) => new Promise((resolve, reject) => {
   const w = new Worker(new URL(import.meta.url), { workerData: data });
@@ -13,9 +14,9 @@ const onThread = (data, pick) => new Promise((resolve, reject) => {
   w.once('exit', (code) => reject(new Error(`start probes exited ${code} without an answer`)));
 });
 
-/** The declaration, the process table and the consent relay dir: what a starting channel is. */
-export const probeInWorker = () => onThread({}, ({ declaration, table, tableError, relay }) =>
-  ({ declaration, table: new Map(table), tableError, relay }));
+/** The declaration, the process table, the consent relay dir and the mail spool: what a starting channel is. */
+export const probeInWorker = () => onThread({}, ({ declaration, table, tableError, relay, mail }) =>
+  ({ declaration, table: new Map(table), tableError, relay, mail }));
 
 /** The declaration alone: the re-read after a failed door, and the front's declaration watch. */
 export const rereadInWorker = () => onThread({ declarationOnly: true }, ({ declaration }) => declaration);
@@ -25,6 +26,6 @@ if (!isMainThread && parentPort) {
   if (workerData?.declarationOnly) parentPort.postMessage({ declaration });
   else {
     const { table, error } = readProcessTable();
-    parentPort.postMessage({ declaration, table: [...table], tableError: error, relay: readRelayDir() });
+    parentPort.postMessage({ declaration, table: [...table], tableError: error, relay: readRelayDir(), mail: readSpoolDir() });
   }
 }

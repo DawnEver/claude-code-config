@@ -5,7 +5,7 @@
 // code or declaration change, or `bridge restart` (scripts/bridge/channel-fronts.mjs).
 //
 // Claude Code <-> front <-> this worker: MCP JSON-RPC, relayed over the fork's IPC channel.
-//   in:  tools/call reply | send_attachment, notifications/claude/channel/permission_request
+//   in:  tools/call reply | send_attachment | mail_send, notifications/claude/channel/permission_request
 //   out: notifications/claude/channel                     (Telegram text from the daemon)
 //        notifications/claude/channel/permission          (verdict from the daemon)
 // This worker <-> daemon: newline JSON-RPC over TCP 127.0.0.1:<port>, port + token read
@@ -23,6 +23,7 @@ import { readMachineName } from '../../scripts/shared/machine.mjs';
 import { CHANNEL_SOURCE, DECLARATION_DOOR, declarationUsable } from '../../scripts/shared/channel-declaration.mjs';
 import { tokens, base, isClaudeProcess, ancestorsOf } from '../../scripts/shared/process-tree.mjs';
 import { isCode, dropCode, watchWaiting } from './consent-relay.mjs';
+import { handOver, messageOf } from './mailpost.mjs';
 import { probeInWorker, rereadInWorker } from './start-probes.mjs';
 import { FRONT_ENV, channelLogger } from '../../scripts/bridge/channel-fronts.mjs';
 
@@ -105,8 +106,9 @@ export class DaemonLink {
 /**
  * `declared()` is the machine's channel declaration, read when a message arrives (it is learned after start);
  * `relay()` is dev-lab's consent relay directory (null until known): a declared six-digit message goes there.
+ * `mail()` is dev-lab's mailpost spool ({dir, why}): `mail_send` hands a message to another seat over there.
  */
-export function createChannelServer({ write, link, declared = () => ({}), relay = () => null }) {
+export function createChannelServer({ write, link, declared = () => ({}), relay = () => null, mail = () => ({ dir: null, why: 'the start probes have not answered yet' }) }) {
   const approvals = new Map();
   const notify = (method, params) => write({ jsonrpc: '2.0', method, params });
   async function onMessage(m) {
@@ -115,6 +117,17 @@ export function createChannelServer({ write, link, declared = () => ({}), relay 
     switch (m.method) {
       case 'tools/call': {
         const name = m.params?.name;
+        if (name === 'mail_send') {
+          try {
+            const { dir, why } = mail();
+            const row = messageOf(m.params.arguments);
+            if (!dir) throw new Error(why);
+            const id = await handOver(dir, row);
+            return respond({ content: [{ type: 'text', text: `sent c${id} to ${row.to}` }] });
+          } catch (e) {
+            return respond({ content: [{ type: 'text', text: `${e.uncertain ? 'delivery unconfirmed' : 'not sent'}: ${e.message}` }], isError: true });
+          }
+        }
         if (!['reply', 'send_attachment'].includes(name)) return fail(-32602, `unknown tool ${name}`);
         try {
           if (name === 'send_attachment') {
@@ -211,6 +224,7 @@ export function startChannel({ write, session, probe, watch = watchWaiting, rere
   let declared = {};
   let current = null;
   let relayDir = null;
+  let spool = { dir: null, why: 'the start probes have not answered yet' };
   // The declaration is unusable (the door failed, printed no JSON or {}, or names no session-bridge
   // user): re-read on each message until it names this channel's user, then keep that answer. A read
   // with no retry once tagged every message of a session undeclared for its whole life (2026-12-09:
@@ -252,10 +266,12 @@ export function startChannel({ write, session, probe, watch = watchWaiting, rere
     onDisconnect: () => server.disconnected(),
     log,
   });
-  server = createChannelServer({ write, link, declared: () => declared, relay: () => relayDir });
-  const ready = Promise.resolve().then(probe).then(({ declaration, table, tableError, relay }) => {
+  server = createChannelServer({ write, link, declared: () => declared, relay: () => relayDir, mail: () => spool });
+  const ready = Promise.resolve().then(probe).then(({ declaration, table, tableError, relay, mail }) => {
     // Resolved once when the door answers: a declaration edited later takes effect for the next session.
     adopt(declaration);
+    if (mail) spool = mail;
+    if (mail?.why) log(`mail_send off: ${mail.why}`);
     if (relay?.why) log(`consent relay off: ${relay.why}`);
     if (tableError) log(`ancestry unknown: ${tableError}; nested detection falls back to CLAUDE_PID alone`);
     const ancestors = ancestorsOf(ppid, table);
