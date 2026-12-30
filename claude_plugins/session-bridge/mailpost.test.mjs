@@ -1,17 +1,13 @@
 import assert from 'node:assert/strict';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { test } from 'node:test';
 import { createChannelServer } from './channel.mjs';
+import { tempDir } from '../../scripts/shared/temp-dir.mjs';
 import { handOver, messageOf, readSpoolDir } from './mailpost.mjs';
 
 const ROW = { to: 'G', body: 'one\ntwo', sender: 'WSa', harness: 'claude', reply_to: '' };
-const spool = (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mailpost-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  return dir;
-};
+const spool = () => tempDir('mailpost-');
 /** The hearer's half as dev_lab.dev.mailpost keeps it: take by rename, answer whole. */
 const hearer = (t, dir, answer) => {
   const seen = [];
@@ -30,7 +26,7 @@ const hearer = (t, dir, answer) => {
 };
 
 test('the hearer posts the whole message once, and nothing is left behind', async (t) => {
-  const dir = spool(t);
+  const dir = spool();
   const seen = hearer(t, dir, { id: '77' });
   assert.equal(await handOver(dir, ROW), '77');
   assert.deepEqual(seen, [ROW]);
@@ -38,7 +34,7 @@ test('the hearer posts the whole message once, and nothing is left behind', asyn
 });
 
 test('without a live hearer nothing is written and the CLI is named', async (t) => {
-  const dir = spool(t);
+  const dir = spool();
   await assert.rejects(handOver(dir, ROW), /no live hearer.*dev_lab\.dev\.mail send/);
   const old = new Date(Date.now() - 60000);
   fs.writeFileSync(path.join(dir, 'live'), '');
@@ -48,7 +44,7 @@ test('without a live hearer nothing is written and the CLI is named', async (t) 
 });
 
 test('a message nobody takes is taken back; one taken and unanswered is uncertain', async (t) => {
-  const dir = spool(t);
+  const dir = spool();
   fs.writeFileSync(path.join(dir, 'live'), '');
   await assert.rejects(handOver(dir, ROW, { takeMs: 20 }), (e) => /did not take/.test(e.message) && !e.uncertain);
   assert.deepEqual(fs.readdirSync(dir), ['live'], 'a hearer waking late posts nothing');
@@ -57,7 +53,7 @@ test('a message nobody takes is taken back; one taken and unanswered is uncertai
 });
 
 test('a refusal and an unreachable server are said apart', async (t) => {
-  const dir = spool(t);
+  const dir = spool();
   hearer(t, dir, { refused: '401' });
   await assert.rejects(handOver(dir, ROW), /refused it: 401/);
 });
@@ -70,7 +66,7 @@ test('mail_send names its sender and checks its words', () => {
 });
 
 test('the tool answers the id through the channel, and says why when it cannot', async (t) => {
-  const dir = spool(t);
+  const dir = spool();
   hearer(t, dir, { id: '9' });
   const out = [];
   let where = { dir, why: null };
