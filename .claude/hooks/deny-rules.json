@@ -270,7 +270,7 @@
     "name": "REPORTS-LIVE-IN-MEMORY",
     "pattern": "(?:>>?|\\btee\\b(?:\\s+-a)?|\\bOut-File\\b(?:\\s+-FilePath)?|\\b(?:Set|Add)-Content\\b(?:\\s+-Path)?)\\s*[\"\\']?(?:[^\\s\"\\'<>|;&]*[/\\\\])?output[/\\\\][^\\s\"\\'<>|;&]*\\.md(?=[\"\\'\\s;&|)]|$)",
     "matches": "argument",
-    "reason": "REPORTS-LIVE-IN-MEMORY: a written report (audit, analysis, design, plan, findings) is not regenerable, and output/ holds only what a program can regenerate.\nNo door: write it with your Write tool as a dated memory entry: .claude/memory/<yyyy>/<mm>/<dd>/<slug>.md with the MEMORY-SHAPE frontmatter (name, description, created). Pipe a body: `... | {door} -m dev_lab.dev.forge <pr create|pr edit N|issue create|comment N> --body-file -`.\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight REPORTS-LIVE-IN-MEMORY:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#reports-live-in-memory (dev-lab)",
+    "reason": "REPORTS-LIVE-IN-MEMORY: a written report (audit, analysis, design, plan, findings) is not regenerable, and output/ holds only what a program can regenerate.\nNo door: write it with your Write tool as a memory entry: .claude/memory/<yyyy>/<mm>/<dd>/<slug>.md with the MEMORY-SHAPE frontmatter (name, description, created). Pipe text: `... | {door} -m dev_lab.dev.<forge pr create|pr edit N|issue create|comment N|mail send S> --body-file -`.\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight REPORTS-LIVE-IN-MEMORY:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#reports-live-in-memory (dev-lab)",
     "bypass": "true"
   },
   {
@@ -291,7 +291,7 @@
     "name": "WRITES-STAY-IN-THE-TREE",
     "pattern": "^(?=[\\s\\S]*(?:>(?!&)|\\b(?:tee|mkdir|touch|cp|mv|copy|move|rsync|install|dd|[nN][eE][wW]-[iI][tT][eE][mM]|[nN][iI]|[oO][uU][tT]-[fF][iI][lL][eE]|[sS][eE][tT]-[cC][oO][nN][tT][eE][nN][tT]|[aA][dD][dD]-[cC][oO][nN][tT][eE][nN][tT]|[cC][oO][pP][yY]-[iI][tT][eE][mM]|[mM][oO][vV][eE]-[iI][tT][eE][mM])\\b))(?=[\\s\\S]*(?:^|[\\s\"'=>])(?:/(?!dev/(?:null|stdout|stderr|tty)(?![\\w/]))|[A-Za-z]:[\\\\/]|~|\\$|%\\w+%|\\.\\.(?:[\\\\/]|$|[\\s\"'])))",
     "matches": "line",
-    "reason": "WRITES-STAY-IN-THE-TREE: outside every checkout nothing scans, ignores or cleans a file, so it outlives the session.\nNo door: write in the checkout. A program's artifact goes to output/logs/<yy>/<mm>/<dd>/<kind>/, an experiment to scratch/ of this checkout (no job temp dir). Pipe a body: `... | {door} -m dev_lab.dev.forge <pr create|pr edit N|issue create|comment N> --body-file -`.\ndetails: docs-src/dev/refusals.md#writes-stay-in-the-tree (dev-lab)",
+    "reason": "WRITES-STAY-IN-THE-TREE: outside every checkout nothing scans, ignores or cleans a file, so it outlives the session.\nNo door: write in the checkout. A program's artifact goes to output/logs/<yy>/<mm>/<dd>/<kind>/, an experiment to scratch/ of this checkout (no job temp dir). Pipe text: `... | {door} -m dev_lab.dev.<forge pr create|pr edit N|issue create|comment N|mail send S> --body-file -`.\ndetails: docs-src/dev/refusals.md#writes-stay-in-the-tree (dev-lab)",
     "asks": "dev_lab.dev.writeroots"
   },
   {
@@ -305,7 +305,7 @@
     "name": "RECORDS-NEVER-LAND-IN-SCRATCH",
     "pattern": "^(?=[\\s\\S]*(?:>(?!&)|\\btee\\b|\\b(?:Out-File|Set-Content|Add-Content|out-file|set-content|add-content)\\b))(?=[\\s\\S]*(?:^|[\\s\"'=/\\\\])scratch(?:[/\\\\\\s\"';&|)]|$))",
     "matches": "line",
-    "reason": "RECORDS-NEVER-LAND-IN-SCRATCH: scratch/ is cleared, so a record there (a handoff, note, ruling draft, log, queue or poll state) is lost with it.\nNo door: Pipe a body: `... | {door} -m dev_lab.dev.forge <pr create|pr edit N|issue create|comment N> --body-file -`. A log or record goes to output/logs/<yy>/<mm>/<dd>/<kind>/; knowledge (a handoff, note, ruling draft) to .claude/memory/<yyyy>/<mm>/<dd>/<slug>.md.\ndetails: docs-src/dev/refusals.md#records-never-land-in-scratch (dev-lab)",
+    "reason": "RECORDS-NEVER-LAND-IN-SCRATCH: scratch/ is cleared, so a record there (a handoff, note, ruling draft, log, queue or poll state) is lost with it.\nNo door: Pipe text: `... | {door} -m dev_lab.dev.<forge pr create|pr edit N|issue create|comment N|mail send S> --body-file -`. A log or record goes to output/logs/<yy>/<mm>/<dd>/<kind>/; knowledge (a handoff, note, ruling draft) to .claude/memory/<yyyy>/<mm>/<dd>/<slug>.md.\ndetails: docs-src/dev/refusals.md#records-never-land-in-scratch (dev-lab)",
     "asks": "dev_lab.dev.scratchrecords"
   },
   {
