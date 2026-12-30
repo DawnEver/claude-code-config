@@ -34,10 +34,10 @@ const text = (value, name, needed) => {
   return value;
 };
 
-/** The row the hearer posts, checked: {to, body, sender, harness, reply_to}. */
-export function messageOf(args = {}) {
+/** The row the hearer posts, checked: {to, body, sender, harness, reply_to, session}. */
+export function messageOf(args = {}, session = '') {
   const row = { to: text(args.to, 'to', true).trim(), body: text(args.body, 'body', true),
-    sender: text(args.from, 'from', true).trim(), harness: 'claude', reply_to: text(args.reply_to, 'reply_to', false).trim() };
+    sender: text(args.from, 'from', true).trim(), harness: 'claude', reply_to: text(args.reply_to, 'reply_to', false).trim(), session };
   if (row.reply_to && !/^c?\d+$/.test(row.reply_to)) throw new Error('reply_to must be a message id, as c850');
   return row;
 }
