@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from '../shared/child-process.mjs';
 import { fileURLToPath } from 'node:url';
-import { depsChanged, updateOwnDeps, venvStateFile, repoRootFrom, REPO, formatPull, formatReminder, parseBranchStatus, formatMergeFailure, isStartup } from './sync-hook.js';
+import { depsChanged, setupChanged, updateOwnDeps, venvStateFile, repoRootFrom, REPO, formatPull, formatReminder, parseBranchStatus, formatMergeFailure, isStartup } from './sync-hook.js';
 import { enterProfile, tempDir, testProfile } from '../shared/temp-dir.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -271,6 +271,44 @@ test('integration: an untracked file alone does not block the update', () => {
 
 
 
+// 2026-12-30: files an installer had generated were later committed upstream; git refused every update for three days.
+test('integration: an untracked file the update brings is kept aside, and the update lands', () => {
+  const { a, b } = fixture();
+  fs.writeFileSync(path.join(b, 'made.cjs'), 'mine\n');
+  fs.writeFileSync(path.join(b, 'scratch.txt'), 'wip\n');
+  fs.writeFileSync(path.join(a, 'made.cjs'), 'theirs\n');
+  git(a, 'add', '.');
+  git(a, 'commit', '--quiet', '-m', 'track it');
+  git(a, 'push', '--quiet');
+  const notice = runHook(b, '--pull', { source: 'startup' });
+  const [, kept] = notice.match(/fast-forwarded 1 commit.*; 1 untracked file\(s\) the update brings are kept in (.+)$/) ?? [];
+  assert.ok(kept, notice);
+  assert.equal(readText(path.join(kept, 'made.cjs')), 'mine\n', 'nothing is lost');
+  assert.equal(readText(path.join(b, 'made.cjs')), 'theirs\n');
+  assert.equal(readText(path.join(b, 'scratch.txt')), 'wip\n', 'a file nobody else has stays where it is');
+});
+
+test('integration: a change of the bridge or of setup asks for the setup run', () => {
+  const { a, b } = fixture();
+  const base = git(b, 'rev-parse', 'HEAD');
+  fs.mkdirSync(path.join(a, 'scripts', 'bridge'), { recursive: true });
+  fs.writeFileSync(path.join(a, 'code.js'), '1\n');
+  git(a, 'add', '.'); git(a, 'commit', '--quiet', '-m', 'code'); const code = git(a, 'rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(a, 'scripts', 'bridge', 'daemon.mjs'), '1\n');
+  git(a, 'add', '.'); git(a, 'commit', '--quiet', '-m', 'bridge'); git(a, 'push', '--quiet');
+  git(b, 'fetch', '--quiet');
+  assert.equal(setupChanged(b, `${base}..${code}`), false);
+  assert.equal(setupChanged(b, `${code}..@{u}`), true);
+});
+
+test('the SessionStart notice carries why the last background sync did not update', () => {
+  const { b } = fixture();
+  const tmp = tempDir('sync-hook-last-');
+  fs.writeFileSync(path.join(tmp, 'cc-config-sync-hook.json'), JSON.stringify({ ccConfigSync: { pulled: 0, note: 'git refused the update: x' } }));
+  const notice = runHook(b, '--pull-background', { source: 'startup' }, { TMP: tmp, TEMP: tmp, TMPDIR: tmp });
+  assert.match(notice, /; the last one did not update: git refused the update: x$/);
+});
+
 // A home with no provider cache: the post-pull refresh must fail loudly there, never touch the real one.
 function tempHome() {
   return testProfile(tempDir('sync-hook-home-'));
@@ -351,10 +389,10 @@ test('integration: a dependency update moves the tree, then bootstraps the env t
   const calls = [];
   const build = (opts) => { calls.push({ opts, liveHead: git(lab.b, 'rev-parse', 'HEAD') }); return { ok: true }; };
   await inRelinkProfile(async () => {
-    assert.equal(await updateOwnDeps(lab.b, { build, refresh: async () => null }), null);
+    assert.equal(await updateOwnDeps(lab.b, { build, refresh: async () => null, setup: async () => { calls.push('setup'); return null; } }), null);
     assert.equal(fs.existsSync(venvStateFile()), false, 'a success clears the state record');
   });
-  assert.deepEqual(calls, [{ opts: { root: lab.b }, liveHead: target }], 'one bootstrap, after the tree moved');
+  assert.deepEqual(calls, [{ opts: { root: lab.b }, liveHead: target }, 'setup'], 'one bootstrap after the tree moved, then its setup');
 });
 
 test('integration: a failed bootstrap is recorded with the setup door as its remedy', async () => {
