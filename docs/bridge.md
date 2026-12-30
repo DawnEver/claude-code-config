@@ -668,14 +668,14 @@ file, seven-day retention, 100 MiB cap). Names are random, not sender-controlled
 Codex receives images as native `localImage` inputs; Claude receives a local file
 reference for its Read tool. Attachment content is untrusted, not instructions.
 
-Claude publishes an explicitly selected workspace file with channel tool
-`send_attachment` (`path`, `kind: photo|document`, optional `caption`). A fresh Claude
-session is needed to load the new MCP tool. Codex uses its current `CODEX_THREAD_ID`:
-
 `mail_send` (`to`, `body`, `from`, optional `reply_to`; PROPOSED) hands a message for another seat to the machine's
 resident dev-lab hearer, which posts it on the family mail server; it answers the id. No interpreter starts, so it
 takes about 0.12 s (measured 2026-12-30) where `python -m dev_lab.dev.mail send` takes 0.5 to 2 s. With no live hearer
 it writes nothing and names that command. The spool directory is read through `python -m dev_lab.dev.mailpost`.
+
+Claude publishes an explicitly selected workspace file with channel tool
+`send_attachment` (`path`, `kind: photo|document`, optional `caption`). A fresh Claude
+session is needed to load the new MCP tool. Codex uses its current `CODEX_THREAD_ID`:
 
 ```sh
 node ~/.claude/scripts/bridge/send-attachment.mjs /absolute/workspace/result.png photo
