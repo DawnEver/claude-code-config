@@ -35,7 +35,8 @@
             "Monitor",
             "NotebookEdit",
             "mcp__session-bridge__send_attachment",
-            "mcp__session-bridge__reply"
+            "mcp__session-bridge__reply",
+            "mcp__session-bridge__mail_send"
         ],
         "deny": [
             "Bash(rm -rf /*)",
