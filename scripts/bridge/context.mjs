@@ -15,7 +15,7 @@ import { hpcConfig } from './hpc.mjs';
 import { landingConfig } from './landing.mjs';
 import { RUNTIME_CHECKOUT_DIR } from './runtime-paths.mjs';
 import { repoKey } from '../shared/repo-key.mjs';
-import { readMergedEnvSettings, ENV_SETTINGS_PATH, LOCAL_ENV_SETTINGS_PATH } from '../shared/config.mjs';
+import { dashboardConfig, readMergedEnvSettings, ENV_SETTINGS_PATH, LOCAL_ENV_SETTINGS_PATH } from '../shared/config.mjs';
 import { CONFIG_KEYS, parseConfigChange } from '../shared/dashboard-schema.mjs';
 import { resolveSyncDir } from '../shared/sync-dir.mjs';
 import { declaredAllowlist, readChannelDeclaration } from '../shared/channel-declaration.mjs';
@@ -84,6 +84,7 @@ export function balanceEntries(raw) {
 export function readBridgeConfig({ sharedPath = ENV_SETTINGS_PATH, localPath = LOCAL_ENV_SETTINGS_PATH } = {}) {
   const merged = readMergedEnvSettings({ sharedPath, localPath }) ?? {};
   const b = merged.bridge ?? {};
+  const local = localBridge(localPath);
   const projects = {};
   for (const [name, p] of Object.entries(b.projects ?? {})) if (p?.chatId) projects[name] = { chatId: p.chatId,
     projectInTitle: ['main', 'never'].includes(p.projectInTitle) ? p.projectInTitle : 'always' };
@@ -94,9 +95,9 @@ export function readBridgeConfig({ sharedPath = ENV_SETTINGS_PATH, localPath = L
     idleCloseMinutes: nonNegative(b.idleCloseMinutes, BRIDGE_DEFAULTS.idleCloseMinutes),
     deleteClosedAfterHours: nonNegative(b.deleteClosedAfterHours, BRIDGE_DEFAULTS.deleteClosedAfterHours),
     codexSources: Array.isArray(b.codexSources) ? b.codexSources.filter((s) => typeof s === 'string') : BRIDGE_DEFAULTS.codexSources,
-    ...dashboardConfig(b.dashboard, localBridge(localPath).dashboard?.hostToken),
-    ...hpcCollector(localBridge(localPath).hpc),
-    ...landingCollector(localBridge(localPath).landing),
+    ...dashboardConfig(b.dashboard, local.dashboard?.hostToken),
+    ...hpcCollector(local.hpc),
+    ...landingCollector(local.landing),
     balances: balanceEntries(b.balances),
     forges: forgeSources(b.forges),
     projects,
@@ -129,26 +130,6 @@ function landingCollector(raw) {
 
 function localBridge(localPath) {
   try { return JSON.parse(fs.readFileSync(localPath, 'utf8')).bridge ?? {}; } catch { return {}; }
-}
-
-/**
- * {dashboard, dashboardError}: the push config, or null with the reason a configured one
- * is off. The gateway serves at the root of its origin, https only except on loopback (local
- * development). The host token is a secret: read from the machine-local layer only, so one
- * written into the synced file is ignored.
- */
-function dashboardConfig(g, hostToken) {
-  const off = (dashboardError) => ({ dashboard: null, dashboardError });
-  if (g === undefined && hostToken === undefined) return off(null);
-  if (typeof hostToken !== 'string' || !hostToken) return off('no bridge.dashboard.hostToken in the local settings');
-  let url;
-  try { url = new URL(g?.url); } catch { return off('bridge.dashboard.url missing or not a URL'); }
-  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) return off('bridge.dashboard.url must be https (http only on loopback)');
-  if (url.pathname !== '/' || url.search) return off('bridge.dashboard.url must be an origin: the gateway serves at its root');
-  const every = g.everySeconds ?? 15;
-  if (!(every >= 5 && every <= 3600)) return off('bridge.dashboard.everySeconds must be 5..3600');
-  return { dashboard: { url: url.origin, hostToken, everySeconds: every }, dashboardError: null };
 }
 
 function git(cwd, args) {
