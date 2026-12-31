@@ -350,6 +350,8 @@ test('every turn end mirrors its unsent text; envelope prompts stay hidden', asy
       ['prompt', 'human question'], ['final', 'human answer'], ['final', 'stop-hook continuation'],
       ['final', 'reaction to the background task'], ['final', 'phone answer'],
     ]);
+    assert.deepEqual(r.events.filter(([k]) => k === 'final').map(([, e]) => !!e.unasked), [false, false, true, false],
+      'only the turn no person started is a report');
     ch.destroy();
   } finally { await r.a.close(); }
 });

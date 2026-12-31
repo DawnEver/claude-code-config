@@ -280,6 +280,12 @@ token in `runtime.json`):
   (`<agent-message>`, `<task-notification>`, `<system-reminder>`, `Stop hook feedback:`) is
   not shown, but the answer it triggers is — a background task's or subagent's result
   reaches the Topic. Recognition lives in `isEnvelope` (`claude-adapter.mjs`).
+- <a id="reports"></a>**Reports.** A turn no person started (a background task's end, a peer session's message, a
+  goal check-in) posts its answer as a *report*: it replaces the report before it, so an unattended
+  session keeps one message, its latest word (user ruling 2026-12-31: too many messages; measured
+  the day before, 557 posts from one machine). The text stays in the session's own history. An
+  answer to a person, a prompt or a question ends the row: the report before it stays. A failed
+  turn is never a report.
 - What a Notification waits for ("Claude needs your permission to use Bash") is posted with
   a nudge, unless a channel permission request already posted it with buttons.
 - A prompt, final or notice the daemon did not take is spooled; activity is not; see

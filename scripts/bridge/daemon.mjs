@@ -187,7 +187,7 @@ export class Bridge {
     if (kind === 'prompt') return this.prompt(key, e.text);
     if (kind === 'progress') return this.progress(key);
     if (kind === 'message') return this.notice(key, e.text);
-    if (kind === 'final') return this.final(key, e.text, e.status);
+    if (kind === 'final') return this.final(key, e.text, e.status, e.unasked);
     if (kind === 'notice') return this.notice(key, e.text, e.alert);
     if (kind === 'question') return this.question(key, e);
     return this.approval(key, e);
@@ -535,10 +535,10 @@ export class Bridge {
     }
     try {
         this.log(`send attempt ${s.key} project=${s.project} route=${this.config.projects[s.project]?.chatId ? 'project' : 'fallback'} [topic ${s.topicId}] (${text.length} chars)`);
-      const { fromHuman, ...send } = opts;
+      const { fromHuman, report = false, ...send } = opts;
       const sent = await this.telegram.sendMessage(s.chatId, text, { threadId: s.topicId, ...send });
         this.log(`send acknowledged ${s.key} [topic ${s.topicId}] messages=${sent.map(m => m.message_id).join(',') || 'none'}`);
-      if (sent.length) this.#posted(s, { fromHuman, mention: send.alert?.length ? sent[0].message_id : null, ids: sent.map((m) => m.message_id) });
+      if (sent.length) this.#posted(s, { fromHuman, mention: send.alert?.length ? sent[0].message_id : null, ids: sent.map((m) => m.message_id), report });
       return sent;
     } catch (e) {
       // Telegram-side drift (Topic deleted or closed by hand): repair once, then resend.
@@ -589,11 +589,19 @@ export class Bridge {
    * Counts and message ids only, never text: the ids let the dashboard open the Topic at the
    * first unread post or at the latest one.
    */
-  #posted(s, { fromHuman = false, mention = null, ids = [] } = {}) {
+  #posted(s, { fromHuman = false, mention = null, ids = [], report = false } = {}) {
     this.#clearMention(s);
     if (mention) { s.mention = mention; this.#save(s); return; }   // the mention itself is not a message to read: it is the @
     const valid = ids.filter(Number.isSafeInteger);
     if (valid.length) s.lastPost = valid.at(-1);
+    // A report replaces the one before it; anything else ends the row, so the last report before it stays.
+    const replaced = report ? s.report : null;
+    s.report = report && valid.length ? valid : null;
+    if (replaced) {
+      for (const id of replaced) this.telegram.deleteMessage(s.chatId, id).catch((e) => this.#warnOnce('delete-report', e.message));
+      if (replaced.includes(s.firstUnread)) s.firstUnread = valid[0] ?? null;
+      if (s.unread) s.unread -= 1;   // the one it replaces is gone unread
+    }
     if (fromHuman) { s.unread = 0; s.firstUnread = null; }
     else {
       if (!s.unread) s.firstUnread = valid[0] ?? null;
@@ -651,12 +659,17 @@ export class Bridge {
     if (s.chatId !== null) return this.updateStatus(key);
   }
 
-  async final(key, text, status) {
+  /**
+   * A turn's answer. One nobody asked for (`unasked`: a background task, a peer or a check-in started
+   * the turn) is a report: it replaces the report before it, so an unattended session keeps one
+   * message, its latest word, instead of a message per wake-up (docs/bridge.md "Reports").
+   */
+  async final(key, text, status, unasked = false) {
     const s = this.sessions.get(key);
     if (!s) return;
     const body = text?.trim() ? text : `(turn ${status ?? 'completed'}, no message)`;
     const line = status && status !== 'completed' ? `[${status}] ${body}` : body;
-    if (status !== 'failed') return void await this.#send(s, line, { rich: true });
+    if (status !== 'failed') return void await this.#send(s, line, { rich: true, ...(unasked ? { report: true } : {}) });
     // A failed turn has stopped and waits for the human. With the dashboard the alert is its bot's
     // (onAlert: pushed to the gateway, sent to the private chat) and the Topic keeps a plain line;
     // without it the Topic is the only channel, so the human is mentioned there.

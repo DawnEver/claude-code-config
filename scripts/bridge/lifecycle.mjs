@@ -23,6 +23,7 @@ export function newSession({ key, cached, now }) {
     // count of posts, and the standing "waiting for you" mention's message id (deleted once followed).
     unread: Number.isSafeInteger(cached?.unread) && cached.unread > 0 ? cached.unread : 0,
     mention: Number.isSafeInteger(cached?.mention) ? cached.mention : null,
+    report: Array.isArray(cached?.report) ? cached.report.filter(Number.isSafeInteger) : null,   // the standing report's message ids
     // Where the dashboard opens the Topic: the first post not yet read and the latest one; and a
     // running count of posts, so a page can tell what arrived since it last opened the Topic.
     firstUnread: Number.isSafeInteger(cached?.firstUnread) ? cached.firstUnread : null,
@@ -67,6 +68,7 @@ export function onTopicGone(s) {
   s.topicId = null;
   s.unread = 0;
   s.mention = null;   // its message went with the Topic
+  s.report = null;
   s.firstUnread = s.lastPost = null;
   s.state = 'open';
   s.closedAt = null;
@@ -86,6 +88,7 @@ export function cacheEntry(s, title) {
   return { topicId: s.topicId, title, ...(s.closedAt != null ? { closedAt: s.closedAt } : {}),
     ...(s.statusMessageId ? { statusMessageId: s.statusMessageId } : {}),
     ...(s.unread ? { unread: s.unread } : {}), ...(s.mention ? { mention: s.mention } : {}),
+    ...(s.report?.length ? { report: s.report } : {}),
     ...(s.firstUnread ? { firstUnread: s.firstUnread } : {}), ...(s.lastPost ? { lastPost: s.lastPost } : {}),
     ...(s.posted ? { posted: s.posted } : {}), ...(s.lastPostAt != null ? { lastPostAt: s.lastPostAt } : {}) };
 }
