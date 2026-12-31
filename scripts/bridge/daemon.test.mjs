@@ -991,6 +991,26 @@ test('unread counts what reached the Topic since the human spoke; a mention is d
   assert.ok(!('last' in r.bridge.dashboardSessions()[0]), 'no message text leaves the host');
 });
 
+test('a report replaces the one before it, and an answer or a prompt ends the row', async () => {
+  const r = make();
+  await live(r, 'codex', 'x');
+  const say = async (text, unasked) => {
+    r.hosts.codex.emit('final', { id: 'x', text, unasked });
+    await until(() => r.telegram.sent.at(-1).text === text);
+    await settle();
+    return [-100, r.telegram.sent.at(-1).message_id];
+  };
+  const gone = () => (r.telegram.deletedMessages ?? []).map(([, id]) => id);
+  const [, one] = await say('woken once', true);
+  const [, two] = await say('woken twice', true);
+  assert.deepEqual(gone(), [one]);
+  const s = r.bridge.dashboardSessions()[0];
+  assert.deepEqual([s.unread, s.topic.firstUnread], [1, two], 'one message to read, and it exists');
+  await say('the answer to a person', false);
+  await say('woken again', true);
+  assert.deepEqual(gone(), [one], 'PLANTED CONTROL: neither the answer nor the report before it is deleted');
+});
+
 test('the dashboard can open a Topic at its first unread post or its latest, and knows when it last posted', async () => {
   const r = make();
   await live(r, 'codex', 'x');

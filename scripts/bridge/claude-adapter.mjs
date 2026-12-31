@@ -134,10 +134,12 @@ export function unwrapChannel(text) {
 const ENVELOPE_TAGS = 'agent-message|task-notification|system-reminder';
 const ENVELOPES = new RegExp(`^\\s*(?:<(${ENVELOPE_TAGS})\\b[^>]*>[\\s\\S]*?</\\1>\\s*)+$`);
 const STOP_HOOK_FEEDBACK = /^\s*Stop hook feedback:/i;
+const PEER_MESSAGE = /^\s*Another Claude session sent a message:/;
+const GOAL_CHECK_IN = /^\s*Goal check-in: /;
 
 /** A prompt the harness or a plugin injected (wholly envelopes), not one a person wrote. */
 export function isEnvelope(text) {
-  return ENVELOPES.test(text) || STOP_HOOK_FEEDBACK.test(text);
+  return ENVELOPES.test(text) || STOP_HOOK_FEEDBACK.test(text) || PEER_MESSAGE.test(text) || GOAL_CHECK_IN.test(text);
 }
 
 export class ClaudeAdapter extends EventEmitter {
@@ -252,6 +254,7 @@ export class ClaudeAdapter extends EventEmitter {
             for (const q of s.queued) s.peer.notify('inbound', q);
             s.queued = [];
             this.#saveQueue(sessionId, []);
+            s.unasked = false;
             s.remoteTurn = true;
           }
           return { ok: true };
@@ -400,6 +403,7 @@ export class ClaudeAdapter extends EventEmitter {
     this.#saveQueue(old, []);
     if (!n.inbound) { n.queued.push(...queued); this.#saveQueue(next, n.queued); return; }
     for (const q of queued) n.peer.notify('inbound', q);
+    n.unasked = false;
     n.remoteTurn = true;
     n.activity = 'running'; n.stateAt = this.now();
     this.#emitStatus(next);
@@ -445,7 +449,8 @@ export class ClaudeAdapter extends EventEmitter {
     // but the answer they trigger is: every turn end mirrors the text not yet sent.
     if (m.kind === 'prompt') {
       s.sent = new Set();
-      if (!isEnvelope(m.text)) {
+      s.unasked = isEnvelope(m.text);
+      if (!s.unasked) {
         // A channel prompt is wrapped: that turn came from Telegram, any other was typed here.
         const text = unwrapChannel(m.text);
         s.remoteTurn = text !== m.text;
@@ -458,7 +463,7 @@ export class ClaudeAdapter extends EventEmitter {
     const blocks = (m.texts ?? [m.text]).map((t) => t.trim()).filter(Boolean);
     const fresh = blocks.filter((b) => !s.sent.has(b));
     for (const b of blocks) s.sent.add(b);
-    if (fresh.length || m.status === 'failed') this.emit('final', { id, text: fresh.join('\n\n'), ...(m.status ? { status: m.status } : {}) });
+    if (fresh.length || m.status === 'failed') this.emit('final', { id, text: fresh.join('\n\n'), ...(m.status ? { status: m.status } : {}), ...(s.unasked ? { unasked: true } : {}) });
     // A failed turn (StopFailure) cannot be continued by its hook; the queue waits for the next.
     // A spool replay is not this session's live Stop hook: only that one can deliver the queue.
     if (!s.queued.length || m.status === 'failed' || m.replay) return true;
@@ -466,6 +471,7 @@ export class ClaudeAdapter extends EventEmitter {
     s.queued = [];
     this.#saveQueue(id, []);
     s.sent = new Set();
+    s.unasked = false;
     s.remoteTurn = true;
     s.activity = 'running'; s.stateAt = this.now();
     this.#emitStatus(id);
@@ -503,6 +509,7 @@ export class ClaudeAdapter extends EventEmitter {
       return { queued: true, note: `queued: ${why}, so ${when}. ${fix}` };
     }
     s.peer.notify('inbound', { text, user: user ?? '', userId });
+    s.unasked = false;
     s.remoteTurn = true;
     s.activity = 'running'; s.stateAt = this.now();
     this.#emitStatus(id);
