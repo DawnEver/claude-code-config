@@ -102,6 +102,8 @@ _Rendered by `dev_lab.dev.agentsection` from `dev_lab.dev.principles`; a hand ed
   misplaced thing moves, never leaving a pointer or a copy.
 - **No detour** (`no-detour`): Every hop must add something; a rule that forces a detour is the defect. Complexity is
   measured, not guessed.
+- **One accountable session** (`one-accountable-session`): Every task has exactly one dev session that answers for it to
+  the end: plan, order, result and what is still wrong. Others contribute under it or review; the integrator merges.
 
 ## Family workflow
 
