@@ -43,6 +43,16 @@ export function observe(store, identity, windows, now) {
   return recordSample(`${s}.jsonl`, windows, now);
 }
 
+/** Record every agy pool of `email` in `store`. */
+export function observeAgy(store, email, pools, now) {
+  const trimmed = String(email ?? '').trim();
+  if (!trimmed) return;
+  for (const [pool, windows] of Object.entries(pools)) {
+    const key = accountKey('agy', { email: trimmed }, { fallback: '', pool });
+    observe(store, { key, source: 'agy', account: { email: trimmed }, pool, dirs: [] }, windows, now);
+  }
+}
+
 /** Every stored identity, in key order. */
 export function identities(store) {
   let names;

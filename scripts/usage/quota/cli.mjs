@@ -24,7 +24,7 @@ import { ownPython } from '../../shared/own-python.mjs';
 import { AGY_DIR, agyEmail, claudeAccount, locateAgent, probeAgy } from './harnesses.mjs';
 import { agyPools, claudeWindows, codexWindows, windowsNow } from './quota.mjs';
 import { isObj } from './series.mjs';
-import { accountKey, defaultStore, identities, observe, seriesOf } from './store.mjs';
+import { accountKey, defaultStore, identities, observe, observeAgy, seriesOf } from './store.mjs';
 
 /** This tool's script: `node <CLI> <verb> ...`. */
 export const CLI = fileURLToPath(import.meta.url);
@@ -113,12 +113,9 @@ export function recordPayload(source, payload, root, { now, dir = null, agyDir =
   const p = isObj(payload) ? payload : {};
   if (source === 'agy') {
     const pools = agyPools(p, now);
-    const email = String(p.email ?? '').includes('@') ? p.email : agyEmail(agyDir);
-    if (!dryRun && email) {
-      for (const [pool, windows] of Object.entries(pools)) {
-        const key = accountKey('agy', { email }, { fallback: '', pool });
-        observe(root, { key, source: 'agy', account: { email: email.trim() }, pool, dirs: [] }, windows, now);
-      }
+    if (!dryRun) {
+      const email = String(p.email ?? '').includes('@') ? p.email : agyEmail(agyDir);
+      if (email) observeAgy(root, email, pools, now);
     }
     return pools;
   }

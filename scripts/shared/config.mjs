@@ -48,3 +48,35 @@ export function readMergedEnvSettings({ sharedPath, localPath = LOCAL_ENV_SETTIN
   }
   return shared;
 }
+
+/**
+ * {dashboard, dashboardError}: the push config, or null with the reason a configured one
+ * is off. The gateway serves at the root of its origin, https only except on loopback (local
+ * development). The host token is a secret: read from the machine-local layer only, so one
+ * written into the synced file is ignored.
+ */
+export function dashboardConfig(g, hostToken) {
+  const off = (dashboardError) => ({ dashboard: null, dashboardError });
+  if (g === undefined && hostToken === undefined) return off(null);
+  if (typeof hostToken !== 'string' || !hostToken) return off('no bridge.dashboard.hostToken in the local settings');
+  let url;
+  try { url = new URL(g?.url); } catch { return off('bridge.dashboard.url missing or not a URL'); }
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) return off('bridge.dashboard.url must be https (http only on loopback)');
+  if (url.pathname !== '/' || url.search) return off('bridge.dashboard.url must be an origin: the gateway serves at its root');
+  const every = g.everySeconds ?? 15;
+  if (!(every >= 5 && every <= 3600)) return off('bridge.dashboard.everySeconds must be 5..3600');
+  return { dashboard: { url: url.origin, hostToken, everySeconds: every }, dashboardError: null };
+}
+
+/**
+ * Whether this host records quota at all: only the dashboard reads the series, so a host
+ * without a configured dashboard (bridge.dashboard, docs/dashboard.md) records nothing.
+ */
+export function recordsQuota({ sharedPath = ENV_SETTINGS_PATH, localPath = LOCAL_ENV_SETTINGS_PATH } = {}) {
+  try {
+    const merged = readMergedEnvSettings({ sharedPath, localPath }) ?? {};
+    const local = existsSync(localPath) ? JSON.parse(readFileSync(localPath, 'utf8')).bridge ?? {} : {};
+    return dashboardConfig(merged.bridge?.dashboard, local.dashboard?.hostToken).dashboard !== null;
+  } catch { return false; }
+}

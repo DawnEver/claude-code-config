@@ -14,19 +14,12 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { spawn } from '../shared/child-process.mjs';
-import { readBridgeConfig } from './context.mjs';
 import { fetchExtraResets } from './extra-resets.mjs';
 import { CLI as QUOTA_CLI } from '../usage/quota/cli.mjs';
 import { QUOTA_STALE_MS } from '../dashboard/public/shared/vocab.mjs';
 import { baseDir, holds, orgOk, readSeats, sameText, seatDir, seatsFor } from '../shared/seats.mjs';
 
-/**
- * Whether this host records quota at all: only the dashboard reads the series, so a host
- * without a configured dashboard (bridge.dashboard, docs/dashboard.md) records nothing.
- */
-export function recordsQuota(paths) {
-  try { return readBridgeConfig(paths).dashboard !== null; } catch { return false; }
-}
+export { recordsQuota } from '../shared/config.mjs';
 
 const MIN = 60000;
 

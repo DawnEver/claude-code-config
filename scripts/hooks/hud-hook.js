@@ -70,7 +70,7 @@ if (!process.stdin.isTTY) {
         const raw = Buffer.concat(chunks).toString('utf8');
         try {
             const [{ recordsQuota }, { configDir }, { recordPayload }, { defaultStore }] = await Promise.all([
-                import('../bridge/quota.mjs'), import('../shared/seats.mjs'), import('../usage/quota/cli.mjs'),
+                import('../shared/config.mjs'), import('../shared/seats.mjs'), import('../usage/quota/cli.mjs'),
                 import('../usage/quota/store.mjs')]);
             // Off unless this host runs the dashboard: nothing else reads the series.
             if (recordsQuota()) recordPayload('claude', JSON.parse(raw), defaultStore(), { now: Date.now(), dir: configDir() });
