@@ -714,8 +714,10 @@ function reasonFor(rule, reason, cmd, cwd, sessionRoot) {
  * the process table's answer, which this engine cannot read: it asks `python -m dev_lab.dev.liverun
  * --tree <target>` through the session checkout's own interpreter, only AFTER the pattern matched, so an
  * unmatched command pays nothing. Exit 0 is no live run and exit 1 prints the refusal. No interpreter is no
- * refusal: a checkout without the kit has nobody to ask. A crash or a timeout REFUSES, unlike the rest of
- * this engine, because the harm this row guards (a run's tree changed under it) cannot be undone.
+ * refusal: a checkout without the kit has nobody to ask. A probe the box STARVED -- cut at its bound,
+ * out of memory, dead without a word -- refuses nothing (user ruling 2026-12-27: on a very slow box an unchecked command
+ * is preferred to a normal one refused). An interpreter that is broken for good still REFUSES, unlike the rest of this
+ * engine: it would leave the row silent for ever, and the harm it guards (a run's tree changed under it) is not undone.
  */
 /* THE RESIDENT SERVICE ANSWERS THE PYTHON QUESTIONS. Under --serve every `python -m <module>` question below is put to
  * the service driving this engine instead of a new interpreter (1-3 s each on a scanned box, which made a refusal take
@@ -746,6 +748,15 @@ function venvPython(sessionRoot) {
   return python && fs.existsSync(python) ? python : null;
 }
 
+/** Windows' exit codes of a process the box had no memory to start or to keep: STATUS_NO_MEMORY, DLL_INIT_FAILED. */
+const STARVED_EXITS = new Set([0xc0000017, 0xc0000142]);
+
+/** Whether the box, and not the interpreter, kept a probe from answering (D286: then nothing is refused). */
+function starved(done) {
+  return Boolean(done.error) || done.status === null || STARVED_EXITS.has(done.status >>> 0) ||
+    (done.status === 1 && !String(done.stdout || '').trim());
+}
+
 function liveRunRefusal(target, sessionRoot, cwd) {
   if (!target || !sessionRoot) return '';
   // A tree spelled through a variable the line never sets is unknown: the cwd is judged, and a refusal says why.
@@ -764,9 +775,10 @@ function liveRunRefusal(target, sessionRoot, cwd) {
   // A venv without the kit is the same case as no interpreter: nobody to ask, so no refusal. A checkout
   // mid-adoption (its lock not yet carrying dev-lab) must stay workable.
   if (/No module named '?dev_lab/.test(String(done.stderr || ''))) return '';
-  // A Python that cannot start, or that imports the module and crashes, is not an answer.
-  const why = done.error ? done.error.message : `exit ${done.status}${said ? '' : ', no answer'}`;
-  return `TREE-HAS-A-LIVE-RUN: could not confirm that no run executes from ${target} (${why}); re-run when ` +
+  if (starved(done)) return '';
+  // An interpreter that is no Python, or no longer runs, is not an answer.
+  const why = `exit ${done.status}${said ? '' : ', no answer'}`;
+  return `TREE-HAS-A-LIVE-RUN: could not confirm that no run executes from ${target} (${why}). Door: re-run when ` +
     `${remedyPython(sessionRoot)} -m dev_lab.dev.liverun --tree ${target} answers.`;
 }
 
