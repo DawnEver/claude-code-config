@@ -456,6 +456,11 @@ server registered in every config dir). A channel server still running from the 
 stopped: it is a stdio child of its session and serves from memory; its next launch runs from the runtime
 worktree (`scripts/bridge/live-update.mjs`).
 
+**Nobody has to run it**: the daemon looks every hour and runs that door itself when the checkout or
+its runtime is behind the trunk and the move is lossless. A checkout on another branch, with an edited
+tracked file or with a commit its upstream lacks stays as it is, and the daemon's log says why, once
+per reason (`scripts/bridge/follow.mjs`).
+
 ## Using it
 
 In a session's Topic (allowlisted senders only):
