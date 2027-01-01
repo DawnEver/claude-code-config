@@ -45,6 +45,7 @@ import { AccountReader, accountFor } from './quota.mjs';
 import { ForgeReader } from './forges.mjs';
 import { HpcReader } from './hpc.mjs';
 import { LandingReader } from './landing.mjs';
+import { CheckoutFollow } from './follow.mjs';
 import { healSyncLinks } from '../setup/check-links.js';
 import { DashboardPush } from './dashboard-push.mjs';
 import { ResourceReader } from './resources.mjs';
@@ -53,7 +54,7 @@ import { UsagePush } from '../usage/push.mjs';
 import { STATUS, TOPIC_ICON_COLORS } from '../dashboard/public/shared/vocab.mjs';
 import { newSession, onActivity, onIdleTick, onDown, onTopicGone, onTopicFoundClosed, cacheEntry } from './lifecycle.mjs';
 import { readBridgeConfig, bridgeAllowlist, gitContext, writePrivateFile, bridgeSourceRevision, bridgeStartupSource, bridgeConfigRevision, configSummary, applyConfigChange } from './context.mjs';
-import { BRIDGE_RUNTIME_DIR, RUNTIME_FILE } from './runtime-paths.mjs';
+import { BRIDGE_RUNTIME_DIR, RUNTIME_CHECKOUT_DIR, RUNTIME_FILE } from './runtime-paths.mjs';
 
 /** How long a request for the human may be handled at the machine before anyone is mentioned. */
 const ALERT_GRACE_MS = 30000;
@@ -1024,6 +1025,8 @@ export async function main() {
       spawn(process.execPath, [fileURLToPath(new URL('./ensure.mjs', import.meta.url)), '--replace'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
     } catch (e) { log(`change check: ${e.message}`); }
   }, 60000).unref();
+  // The checkout and this runtime follow their branch without a session or a person (follow.mjs).
+  new CheckoutFollow({ runtime: RUNTIME_CHECKOUT_DIR, log }).start();
   if (config.dashboardError) log(`dashboard: off (${config.dashboardError})`);
   if (config.hpcError) log(`hpc: off (${config.hpcError})`);
   if (config.landingError) log(`landing: off (${config.landingError})`);
